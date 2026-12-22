@@ -1,0 +1,24 @@
+{
+  "name": "labelpro-functions",
+  "description": "Secure Cloud Functions v2 backend and permanent Super Admin bootstrap for LabelPro Business",
+  "scripts": {
+    "build": "tsc",
+    "build:watch": "tsc --watch",
+    "test": "node --test test/super-admin.test.mjs",
+    "bootstrap:super-admin": "npm run build && node lib/scripts/bootstrap-super-admin.js",
+    "deploy": "firebase deploy --only functions,firestore:rules"
+  },
+  "engines": {
+    "node": "20"
+  },
+  "main": "lib/src/index.js",
+  "dependencies": {
+    "firebase-admin": "^13.0.2",
+    "firebase-functions": "^6.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  },
+  "private": true
+}

@@ -1,0 +1,359 @@
+{
+  "entities": {
+    "PlatformAdmin": {
+      "title": "PlatformAdmin",
+      "description": "Trusted platform administrator record managed exclusively by Firebase Admin SDK (bootstrap script and Cloud Functions).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string" },
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["super_admin"] },
+        "status": { "type": "string", "enum": ["active", "revoked"] },
+        "isBootstrapOwner": { "type": "boolean" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "revokedBy": { "type": "string" },
+        "revokedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "role", "status", "createdAt", "createdBy"]
+    },
+    "PlatformAdminInvite": {
+      "title": "PlatformAdminInvite",
+      "description": "Admin invitation history managed exclusively by Cloud Functions.",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string" },
+        "note": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REVOKED"] },
+        "accountExists": { "type": "boolean" },
+        "emailVerified": { "type": "boolean" },
+        "resolvedUid": { "type": "string" },
+        "invitedByUid": { "type": "string" },
+        "invitedByEmail": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "status", "invitedByUid", "createdAt", "updatedAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Backend-authored notification delivered to a user (e.g., Super Admin grant/revocation).",
+      "type": "object",
+      "properties": {
+        "type": { "type": "string" },
+        "title": { "type": "string" },
+        "message": { "type": "string" },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "title", "message", "read", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user account profile isolated to owner.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "photoUrl": { "type": "string" },
+        "preferredLanguage": { "type": "string", "enum": ["en", "bn"] },
+        "activeBusinessId": { "type": "string" },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "email", "displayName", "preferredLanguage", "accountStatus", "createdAt", "updatedAt"]
+    },
+    "Business": {
+      "title": "Business",
+      "description": "Isolated multi-tenant business workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string" },
+        "name": { "type": "string" },
+        "ownerName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "address": { "type": "string" },
+        "country": { "type": "string" },
+        "city": { "type": "string" },
+        "category": { "type": "string" },
+        "website": { "type": "string" },
+        "taxId": { "type": "string" },
+        "logoDataUrl": { "type": "string" },
+        "currency": { "type": "string", "enum": ["BDT", "USD", "EUR", "GBP", "INR"] },
+        "language": { "type": "string", "enum": ["en", "bn"] },
+        "defaultLabelWidthMm": { "type": "integer" },
+        "defaultLabelHeightMm": { "type": "integer" },
+        "defaultTemplate": { "type": "string" },
+        "showBusinessInfoOnLabels": { "type": "boolean" },
+        "privateOwnerWorkspace": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "planId": { "type": "string", "enum": ["FREE", "PRO", "BUSINESS", "ENTERPRISE"] },
+        "memberUids": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "ownerName", "email", "currency", "language", "status", "planId", "memberUids", "createdAt", "updatedAt"]
+    },
+    "BusinessMember": {
+      "title": "BusinessMember",
+      "description": "Staff membership and RBAC role within a business workspace.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "userId": { "type": "string" },
+        "email": { "type": "string" },
+        "displayName": { "type": "string" },
+        "role": { "type": "string", "enum": ["OWNER", "MANAGER", "STAFF", "VIEWER"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "INVITED", "REVOKED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "email", "displayName", "role", "status", "createdAt", "updatedAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Business-scoped product record with pricing, stock, barcode, and QR metadata.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "sku": { "type": "string" },
+        "productCode": { "type": "string" },
+        "category": { "type": "string" },
+        "brand": { "type": "string" },
+        "description": { "type": "string" },
+        "barcode": { "type": "string" },
+        "barcodeFormat": { "type": "string", "enum": ["CODE_128", "EAN_13", "EAN_8", "UPC_A", "CODE_39"] },
+        "qrPayload": { "type": "string" },
+        "purchasePrice": { "type": "number" },
+        "sellingPrice": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "stock": { "type": "integer" },
+        "lowStockThreshold": { "type": "integer" },
+        "unit": { "type": "string" },
+        "batchNumber": { "type": "string" },
+        "mfgDate": { "type": "string" },
+        "expiryDate": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "name", "sku", "barcode", "barcodeFormat", "purchasePrice", "sellingPrice", "discountPercent", "stock", "lowStockThreshold", "unit", "createdAt", "updatedAt"]
+    },
+    "LabelTemplate": {
+      "title": "LabelTemplate",
+      "description": "Saved reusable label layout template for a business.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "name": { "type": "string" },
+        "widthMm": { "type": "integer" },
+        "heightMm": { "type": "integer" },
+        "stylePreset": { "type": "string" },
+        "showLogo": { "type": "boolean" },
+        "showBusinessName": { "type": "boolean" },
+        "showPrice": { "type": "boolean" },
+        "showDiscount": { "type": "boolean" },
+        "showBarcode": { "type": "boolean" },
+        "showQr": { "type": "boolean" },
+        "showBatch": { "type": "boolean" },
+        "showMfgDate": { "type": "boolean" },
+        "showExpiryDate": { "type": "boolean" },
+        "customText": { "type": "string" },
+        "accentHex": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "name", "widthMm", "heightMm", "stylePreset", "createdAt", "updatedAt"]
+    },
+    "BillingRecord": {
+      "title": "BillingRecord",
+      "description": "Immutable historical label generation and billing batch record.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "historicalPrice": { "type": "number" },
+        "discountPercent": { "type": "number" },
+        "quantity": { "type": "integer" },
+        "totalAmount": { "type": "number" },
+        "currency": { "type": "string" },
+        "templateName": { "type": "string" },
+        "widthMm": { "type": "integer" },
+        "heightMm": { "type": "integer" },
+        "layoutMode": { "type": "string" },
+        "pdfFileName": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "productId", "productName", "historicalPrice", "quantity", "totalAmount", "currency", "templateName", "widthMm", "heightMm", "createdBy", "createdAt"]
+    },
+    "InventoryTransaction": {
+      "title": "InventoryTransaction",
+      "description": "Audit trail entry for stock-in, stock-out, and adjustment operations.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "productId": { "type": "string" },
+        "productName": { "type": "string" },
+        "type": { "type": "string", "enum": ["STOCK_IN", "STOCK_OUT", "ADJUSTMENT"] },
+        "quantityDelta": { "type": "integer" },
+        "previousStock": { "type": "integer" },
+        "newStock": { "type": "integer" },
+        "note": { "type": "string" },
+        "createdBy": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "productId", "productName", "type", "quantityDelta", "previousStock", "newStock", "createdBy", "createdAt"]
+    },
+    "UsageCounter": {
+      "title": "UsageCounter",
+      "description": "Monthly usage statistics for SaaS entitlement monitoring.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "periodKey": { "type": "string" },
+        "labelsGenerated": { "type": "integer" },
+        "pdfExports": { "type": "integer" },
+        "barcodesGenerated": { "type": "integer" },
+        "qrGenerated": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "periodKey", "labelsGenerated", "pdfExports", "barcodesGenerated", "qrGenerated", "updatedAt"]
+    },
+    "SubscriptionPlan": {
+      "title": "SubscriptionPlan",
+      "description": "Super Admin configurable SaaS subscription tier.",
+      "type": "object",
+      "properties": {
+        "planCode": { "type": "string", "enum": ["FREE", "PRO", "BUSINESS", "ENTERPRISE"] },
+        "name": { "type": "string" },
+        "monthlyPrice": { "type": "number" },
+        "yearlyPrice": { "type": "number" },
+        "currency": { "type": "string" },
+        "productLimit": { "type": "integer" },
+        "staffLimit": { "type": "integer" },
+        "monthlyPdfLimit": { "type": "integer" },
+        "barcodeLimit": { "type": "integer" },
+        "qrLimit": { "type": "integer" },
+        "trialDays": { "type": "integer" },
+        "visible": { "type": "boolean" },
+        "features": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["planCode", "name", "monthlyPrice", "yearlyPrice", "currency", "productLimit", "staffLimit", "monthlyPdfLimit", "barcodeLimit", "qrLimit", "trialDays", "visible", "features", "updatedAt"]
+    },
+    "Subscription": {
+      "title": "Subscription",
+      "description": "Per-business subscription entitlement record; upgrades controlled by Super Admin or verified webhooks.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string" },
+        "ownerId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "planId": { "type": "string", "enum": ["FREE", "PRO", "BUSINESS", "ENTERPRISE"] },
+        "status": { "type": "string", "enum": ["TRIAL", "ACTIVE", "PAST_DUE", "EXPIRED", "CANCELLED", "SUSPENDED"] },
+        "billingCycle": { "type": "string", "enum": ["MONTHLY", "YEARLY"] },
+        "paymentProvider": { "type": "string" },
+        "paymentReference": { "type": "string" },
+        "startDate": { "type": "string" },
+        "endDate": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "ownerId", "memberUids", "planId", "status", "billingCycle", "updatedAt"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Append-only security and SaaS administrative audit event.",
+      "type": "object",
+      "properties": {
+        "actorUid": { "type": "string" },
+        "actorEmail": { "type": "string" },
+        "businessId": { "type": "string" },
+        "action": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["actorUid", "action", "summary", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/platformAdmins/{userId}": {
+      "schema": { "$ref": "#/entities/PlatformAdmin" },
+      "description": "Trusted platform administrator records (Admin SDK write only)."
+    },
+    "/platformAdminInvites/{inviteId}": {
+      "schema": { "$ref": "#/entities/PlatformAdminInvite" },
+      "description": "Super Admin invitations and verification status (Cloud Functions write only)."
+    },
+    "/platformConfig/{docId}": {
+      "description": "Internal Admin SDK-only configuration including the one-time bootstrap lock."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles."
+    },
+    "/users/{userId}/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "User-scoped notifications written exclusively by Cloud Functions."
+    },
+    "/businesses/{businessId}": {
+      "schema": { "$ref": "#/entities/Business" },
+      "description": "Multi-tenant business workspaces."
+    },
+    "/businesses/{businessId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/BusinessMember" },
+      "description": "Business staff memberships."
+    },
+    "/businesses/{businessId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Tenant-isolated product catalog."
+    },
+    "/businesses/{businessId}/templates/{templateId}": {
+      "schema": { "$ref": "#/entities/LabelTemplate" },
+      "description": "Tenant-isolated label templates."
+    },
+    "/businesses/{businessId}/billingRecords/{recordId}": {
+      "schema": { "$ref": "#/entities/BillingRecord" },
+      "description": "Tenant-isolated label batch billing records."
+    },
+    "/businesses/{businessId}/inventoryTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/InventoryTransaction" },
+      "description": "Tenant-isolated inventory transaction history."
+    },
+    "/businesses/{businessId}/usageCounters/{periodId}": {
+      "schema": { "$ref": "#/entities/UsageCounter" },
+      "description": "Tenant-isolated monthly SaaS usage counters."
+    },
+    "/subscriptionPlans/{planId}": {
+      "schema": { "$ref": "#/entities/SubscriptionPlan" },
+      "description": "Configurable SaaS subscription tiers."
+    },
+    "/subscriptions/{businessId}": {
+      "schema": { "$ref": "#/entities/Subscription" },
+      "description": "Per-business subscription entitlement records."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only security and SaaS audit logs."
+    }
+  }
+}

@@ -1,0 +1,6 @@
+lib/
+node_modules/
+*.log
+*service-account*.json
+.env
+.env.local

@@ -1,0 +1,504 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function hasSuperAdminClaim() {
+      return isSignedIn() &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             'superAdmin' in request.auth.token &&
+             request.auth.token.superAdmin == true;
+    }
+
+    function hasActivePlatformAdminRecord() {
+      let adminPath = /databases/$(database)/documents/platformAdmins/$(request.auth.uid);
+      return exists(adminPath) &&
+             get(adminPath).data.status in ['active', 'ACTIVE'] &&
+             get(adminPath).data.role in ['super_admin', 'SUPER_ADMIN'];
+    }
+
+    function isPlatformAdmin() {
+      return hasSuperAdminClaim() && hasActivePlatformAdminRecord();
+    }
+
+    function isMemberListValid(uids) {
+      return uids is list && uids.size() >= 1 && uids.size() <= 50 && (uids[0] is string);
+    }
+
+    function isTenantMember(data) {
+      return isSignedIn() && (
+        data.ownerId == request.auth.uid ||
+        (data.memberUids is list && request.auth.uid in data.memberUids)
+      );
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    // 3. Entity Validation Helpers (Anti-Update-Gap)
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() <= 128 &&
+             data.email is string && data.email.size() <= 180 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             isOptionalString(data, 'photoUrl', 600) &&
+             data.preferredLanguage in ['en', 'bn'] &&
+             isOptionalString(data, 'activeBusinessId', 128) &&
+             data.accountStatus in ['ACTIVE', 'SUSPENDED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBusiness(data) {
+      return data.ownerId is string && data.ownerId.size() <= 128 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120 &&
+             data.email is string && data.email.size() <= 180 &&
+             isOptionalString(data, 'phone', 40) &&
+             isOptionalString(data, 'address', 300) &&
+             isOptionalString(data, 'country', 80) &&
+             isOptionalString(data, 'city', 80) &&
+             isOptionalString(data, 'category', 80) &&
+             isOptionalString(data, 'website', 240) &&
+             isOptionalString(data, 'taxId', 80) &&
+             isOptionalString(data, 'logoDataUrl', 180000) &&
+             data.currency in ['BDT', 'USD', 'EUR', 'GBP', 'INR'] &&
+             data.language in ['en', 'bn'] &&
+             (!('defaultLabelWidthMm' in data) || (data.defaultLabelWidthMm is int && data.defaultLabelWidthMm >= 15 && data.defaultLabelWidthMm <= 210)) &&
+             (!('defaultLabelHeightMm' in data) || (data.defaultLabelHeightMm is int && data.defaultLabelHeightMm >= 10 && data.defaultLabelHeightMm <= 297)) &&
+             isOptionalString(data, 'defaultTemplate', 60) &&
+             (!('showBusinessInfoOnLabels' in data) || data.showBusinessInfoOnLabels is bool) &&
+             (!('privateOwnerWorkspace' in data) || data.privateOwnerWorkspace is bool) &&
+             data.status in ['ACTIVE', 'SUSPENDED'] &&
+             data.planId in ['FREE', 'PRO', 'BUSINESS', 'ENTERPRISE'] &&
+             isMemberListValid(data.memberUids) &&
+             data.ownerId in data.memberUids &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMember(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             isOptionalString(data, 'userId', 128) &&
+             data.email is string && data.email.size() <= 180 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             data.role in ['OWNER', 'MANAGER', 'STAFF', 'VIEWER'] &&
+             data.status in ['ACTIVE', 'INVITED', 'REVOKED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidProduct(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+             data.sku is string && data.sku.size() >= 1 && data.sku.size() <= 64 &&
+             isOptionalString(data, 'productCode', 64) &&
+             isOptionalString(data, 'category', 80) &&
+             isOptionalString(data, 'brand', 80) &&
+             isOptionalString(data, 'description', 600) &&
+             isOptionalString(data, 'imageDataUrl', 180000) &&
+             data.barcode is string && data.barcode.size() >= 1 && data.barcode.size() <= 64 &&
+             data.barcodeFormat in ['CODE_128', 'EAN_13', 'EAN_8', 'UPC_A', 'CODE_39'] &&
+             (!('isAutoBarcode' in data) || data.isAutoBarcode is bool) &&
+             isOptionalString(data, 'qrPayload', 500) &&
+             data.purchasePrice is number && data.purchasePrice >= 0 && data.purchasePrice <= 100000000 &&
+             data.sellingPrice is number && data.sellingPrice >= 0 && data.sellingPrice <= 100000000 &&
+             data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100 &&
+             data.stock is int && data.stock >= 0 && data.stock <= 100000000 &&
+             data.lowStockThreshold is int && data.lowStockThreshold >= 0 && data.lowStockThreshold <= 10000000 &&
+             data.unit is string && data.unit.size() >= 1 && data.unit.size() <= 32 &&
+             isOptionalString(data, 'batchNumber', 64) &&
+             isOptionalString(data, 'mfgDate', 32) &&
+             isOptionalString(data, 'expiryDate', 32) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidTemplate(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+             data.widthMm is int && data.widthMm >= 15 && data.widthMm <= 210 &&
+             data.heightMm is int && data.heightMm >= 10 && data.heightMm <= 297 &&
+             data.stylePreset is string && data.stylePreset.size() <= 40 &&
+             (!('showLogo' in data) || data.showLogo is bool) &&
+             (!('showBusinessName' in data) || data.showBusinessName is bool) &&
+             (!('showSku' in data) || data.showSku is bool) &&
+             (!('showPrice' in data) || data.showPrice is bool) &&
+             (!('showDiscount' in data) || data.showDiscount is bool) &&
+             (!('showBarcode' in data) || data.showBarcode is bool) &&
+             (!('showQr' in data) || data.showQr is bool) &&
+             (!('showBatch' in data) || data.showBatch is bool) &&
+             (!('showMfgDate' in data) || data.showMfgDate is bool) &&
+             (!('showExpiryDate' in data) || data.showExpiryDate is bool) &&
+             (!('showFooterPhone' in data) || data.showFooterPhone is bool) &&
+             isOptionalString(data, 'customText', 120) &&
+             isOptionalString(data, 'footerAlign', 16) &&
+             isOptionalString(data, 'codeMode', 20) &&
+             isOptionalString(data, 'barcodePosition', 16) &&
+             isOptionalString(data, 'qrPosition', 16) &&
+             (!('marginTopMm' in data) || data.marginTopMm is number) &&
+             (!('marginBottomMm' in data) || data.marginBottomMm is number) &&
+             (!('marginLeftMm' in data) || data.marginLeftMm is number) &&
+             (!('marginRightMm' in data) || data.marginRightMm is number) &&
+             (!('innerPaddingMm' in data) || data.innerPaddingMm is number) &&
+             (!('elementGapMm' in data) || data.elementGapMm is number) &&
+             isOptionalString(data, 'accentHex', 16) &&
+             isOptionalString(data, 'bgHex', 16) &&
+             isOptionalString(data, 'textHex', 16) &&
+             isOptionalString(data, 'secondaryTextHex', 16) &&
+             isOptionalString(data, 'borderHex', 16) &&
+             isOptionalString(data, 'barcodeBgHex', 16) &&
+             isOptionalString(data, 'qrBgHex', 16) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBillingRecord(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             (!('batchType' in data) || data.batchType in ['SINGLE', 'BULK']) &&
+             (!('itemCount' in data) || (data.itemCount is int && data.itemCount >= 1 && data.itemCount <= 100)) &&
+             (!('items' in data) || (data.items is list && data.items.size() <= 100)) &&
+             data.productId is string && data.productId.size() <= 128 &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
+             data.historicalPrice is number && data.historicalPrice >= 0 &&
+             (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100)) &&
+             data.quantity is int && data.quantity >= 1 && data.quantity <= 100000 &&
+             data.totalAmount is number && data.totalAmount >= 0 &&
+             data.currency is string && data.currency.size() <= 8 &&
+             data.templateName is string && data.templateName.size() <= 100 &&
+             data.widthMm is int && data.widthMm >= 15 && data.widthMm <= 210 &&
+             data.heightMm is int && data.heightMm >= 10 && data.heightMm <= 297 &&
+             isOptionalString(data, 'layoutMode', 32) &&
+             isOptionalString(data, 'pdfFileName', 160) &&
+             data.createdBy is string && data.createdBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidInventoryTx(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             data.productId is string && data.productId.size() <= 128 &&
+             data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
+             data.type in ['STOCK_IN', 'STOCK_OUT', 'ADJUSTMENT'] &&
+             data.quantityDelta is int &&
+             data.previousStock is int && data.previousStock >= 0 &&
+             data.newStock is int && data.newStock >= 0 &&
+             isOptionalString(data, 'note', 240) &&
+             data.createdBy is string && data.createdBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidUsageCounter(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             data.periodKey is string && data.periodKey.size() <= 16 &&
+             data.labelsGenerated is int && data.labelsGenerated >= 0 &&
+             data.pdfExports is int && data.pdfExports >= 0 &&
+             data.barcodesGenerated is int && data.barcodesGenerated >= 0 &&
+             data.qrGenerated is int && data.qrGenerated >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPlan(data) {
+      return data.planCode in ['FREE', 'PRO', 'BUSINESS', 'ENTERPRISE'] &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+             data.monthlyPrice is number && data.monthlyPrice >= 0 &&
+             data.yearlyPrice is number && data.yearlyPrice >= 0 &&
+             data.currency is string && data.currency.size() <= 8 &&
+             data.productLimit is int && data.productLimit >= 1 &&
+             data.staffLimit is int && data.staffLimit >= 1 &&
+             data.monthlyPdfLimit is int && data.monthlyPdfLimit >= 1 &&
+             data.barcodeLimit is int && data.barcodeLimit >= 1 &&
+             data.qrLimit is int && data.qrLimit >= 1 &&
+             data.trialDays is int && data.trialDays >= 0 && data.trialDays <= 365 &&
+             data.visible is bool &&
+             data.features is list && data.features.size() <= 20 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSubscription(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             data.planId in ['FREE', 'PRO', 'BUSINESS', 'ENTERPRISE'] &&
+             data.status in ['TRIAL', 'ACTIVE', 'PAST_DUE', 'EXPIRED', 'CANCELLED', 'SUSPENDED'] &&
+             data.billingCycle in ['MONTHLY', 'YEARLY'] &&
+             isOptionalString(data, 'paymentProvider', 40) &&
+             isOptionalString(data, 'paymentReference', 120) &&
+             isOptionalString(data, 'startDate', 40) &&
+             isOptionalString(data, 'endDate', 40) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data) {
+      return data.actorUid is string && data.actorUid.size() <= 128 &&
+             isOptionalString(data, 'actorEmail', 180) &&
+             isOptionalString(data, 'businessId', 128) &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+             data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    // 4. Collection Rules
+
+    // Privileged admin registry: readable by owner (own doc) or verified Super Admin.
+    // All creates/updates/deletes MUST execute via Firebase Admin SDK (bootstrap script / Cloud Functions).
+    match /platformAdmins/{userId} {
+      allow get: if isSignedIn() && (request.auth.uid == userId || isPlatformAdmin());
+      allow list: if isPlatformAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Admin invitation registry: read-only to verified Super Admins; mutated strictly by Cloud Functions.
+    match /platformAdminInvites/{inviteId} {
+      allow get, list: if isPlatformAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Internal platform configuration (one-time bootstrap lock, etc.): Admin SDK only.
+    match /platformConfig/{docId} {
+      allow read, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isPlatformAdmin());
+      allow list: if isPlatformAdmin();
+      allow create: if isSignedIn() && isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().accountStatus == 'ACTIVE' &&
+                       incoming().keys().hasAll(['userId', 'email', 'displayName', 'preferredLanguage', 'accountStatus', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'email', 'displayName', 'photoUrl', 'preferredLanguage', 'activeBusinessId', 'accountStatus', 'createdAt', 'updatedAt']) &&
+                       isValidUserProfile(incoming());
+      allow update: if isSignedIn() && isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isPlatformAdmin() ||
+                         (request.auth.uid == userId &&
+                          incoming().accountStatus == existing().accountStatus &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'preferredLanguage', 'activeBusinessId', 'email', 'updatedAt']))
+                       );
+      allow delete: if isPlatformAdmin() && isValidId(userId);
+
+      // In-app notifications written exclusively by Cloud Functions / Admin SDK.
+      match /notifications/{notificationId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+        allow update: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+                         incoming().read is bool;
+        allow create, delete: if false;
+      }
+    }
+
+    match /businesses/{businessId} {
+      allow get: if isSignedIn() && isValidId(businessId) && (isTenantMember(existing()) || isPlatformAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+      allow create: if isSignedIn() && isValidId(businessId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       request.auth.uid in incoming().memberUids &&
+                       incoming().status == 'ACTIVE' &&
+                       incoming().planId == 'FREE' &&
+                       (!('privateOwnerWorkspace' in incoming()) || incoming().privateOwnerWorkspace == false || isPlatformAdmin()) &&
+                       incoming().keys().hasAll(['ownerId', 'name', 'ownerName', 'email', 'currency', 'language', 'status', 'planId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'name', 'ownerName', 'email', 'phone', 'address', 'country', 'city', 'category', 'website', 'taxId', 'logoDataUrl', 'currency', 'language', 'defaultLabelWidthMm', 'defaultLabelHeightMm', 'defaultTemplate', 'showBusinessInfoOnLabels', 'privateOwnerWorkspace', 'status', 'planId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       isValidBusiness(incoming());
+      allow update: if isSignedIn() && isValidId(businessId) &&
+                       isValidBusiness(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isPlatformAdmin() ||
+                         (existing().ownerId == request.auth.uid &&
+                          incoming().status == existing().status &&
+                          incoming().planId == existing().planId &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'name', 'ownerName', 'email', 'phone', 'address', 'country', 'city',
+                            'category', 'website', 'taxId', 'logoDataUrl', 'currency', 'language',
+                            'defaultLabelWidthMm', 'defaultLabelHeightMm', 'defaultTemplate',
+                            'showBusinessInfoOnLabels', 'privateOwnerWorkspace', 'memberUids', 'updatedAt'
+                          ]))
+                       );
+      allow delete: if isPlatformAdmin() && isValidId(businessId);
+
+      // Members subcollection
+      match /members/{memberId} {
+        allow get: if isSignedIn() && isValidId(memberId) && (isTenantMember(existing()) || isPlatformAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(memberId) &&
+                         isValidMember(incoming(), businessId) &&
+                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId &&
+                         incoming().ownerId == request.auth.uid &&
+                         incoming().keys().hasAll(['businessId', 'ownerId', 'memberUids', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['businessId', 'ownerId', 'memberUids', 'userId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']);
+        allow update: if isSignedIn() && isValidId(memberId) &&
+                         isValidMember(incoming(), businessId) &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         (existing().ownerId == request.auth.uid || isPlatformAdmin()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'memberUids', 'userId', 'updatedAt']);
+        allow delete: if isSignedIn() && isValidId(memberId) && (existing().ownerId == request.auth.uid || isPlatformAdmin());
+      }
+
+      // Products subcollection
+      match /products/{productId} {
+        allow get: if isSignedIn() && isValidId(productId) && (isTenantMember(existing()) || isPlatformAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(productId) &&
+                         isValidProduct(incoming(), businessId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId &&
+                         incoming().keys().hasAll(['businessId', 'ownerId', 'memberUids', 'name', 'sku', 'barcode', 'barcodeFormat', 'purchasePrice', 'sellingPrice', 'discountPercent', 'stock', 'lowStockThreshold', 'unit', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['businessId', 'ownerId', 'memberUids', 'name', 'sku', 'productCode', 'category', 'brand', 'description', 'imageDataUrl', 'barcode', 'barcodeFormat', 'isAutoBarcode', 'qrPayload', 'purchasePrice', 'sellingPrice', 'discountPercent', 'stock', 'lowStockThreshold', 'unit', 'batchNumber', 'mfgDate', 'expiryDate', 'createdAt', 'updatedAt']);
+        allow update: if isSignedIn() && isValidId(productId) &&
+                         isValidProduct(incoming(), businessId) &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isTenantMember(existing()) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'sku', 'productCode', 'category', 'brand', 'description', 'imageDataUrl', 'barcode',
+                           'barcodeFormat', 'isAutoBarcode', 'qrPayload', 'purchasePrice', 'sellingPrice', 'discountPercent',
+                           'stock', 'lowStockThreshold', 'unit', 'batchNumber', 'mfgDate', 'expiryDate', 'memberUids', 'updatedAt'
+                         ]);
+        allow delete: if isSignedIn() && isValidId(productId) && isTenantMember(existing());
+      }
+
+      // Label Templates subcollection
+      match /templates/{templateId} {
+        allow get: if isSignedIn() && isValidId(templateId) && (isTenantMember(existing()) || isPlatformAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(templateId) &&
+                         isValidTemplate(incoming(), businessId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+        allow update: if isSignedIn() && isValidId(templateId) &&
+                         isValidTemplate(incoming(), businessId) &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isTenantMember(existing());
+        allow delete: if isSignedIn() && isValidId(templateId) && isTenantMember(existing());
+      }
+
+      // Billing Records (immutable historical pricing)
+      match /billingRecords/{recordId} {
+        allow get: if isSignedIn() && isValidId(recordId) && (isTenantMember(existing()) || isPlatformAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(recordId) &&
+                         isValidBillingRecord(incoming(), businessId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+        allow update: if false; // Immutable historical financial/label batch record
+        allow delete: if isPlatformAdmin() && isValidId(recordId);
+      }
+
+      // Inventory Transactions (append-only audit ledger)
+      match /inventoryTransactions/{txId} {
+        allow get: if isSignedIn() && isValidId(txId) && (isTenantMember(existing()) || isPlatformAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(txId) &&
+                         isValidInventoryTx(incoming(), businessId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+        allow update, delete: if false;
+      }
+
+      // Usage Counters
+      match /usageCounters/{periodId} {
+        allow get: if isSignedIn() && isValidId(periodId) && (isTenantMember(existing()) || isPlatformAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(periodId) &&
+                         isValidUsageCounter(incoming(), businessId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+        allow update: if isSignedIn() && isValidId(periodId) &&
+                         isValidUsageCounter(incoming(), businessId) &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().ownerId == existing().ownerId &&
+                         isTenantMember(existing()) &&
+                         incoming().labelsGenerated >= existing().labelsGenerated &&
+                         incoming().pdfExports >= existing().pdfExports &&
+                         incoming().barcodesGenerated >= existing().barcodesGenerated &&
+                         incoming().qrGenerated >= existing().qrGenerated;
+        allow delete: if isPlatformAdmin() && isValidId(periodId);
+      }
+    }
+
+    // 5. Platform Subscription Plans (Public read to signed-in users, Super Admin write only)
+    match /subscriptionPlans/{planId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isPlatformAdmin() && isValidId(planId) && isValidPlan(incoming());
+      allow delete: if isPlatformAdmin() && isValidId(planId);
+    }
+
+    // 6. Business Subscriptions (Prevents customer self-upgrades!)
+    match /subscriptions/{businessId} {
+      allow get: if isSignedIn() && isValidId(businessId) && (isTenantMember(existing()) || isPlatformAdmin());
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+      allow create: if isSignedIn() && isValidId(businessId) &&
+                       isValidSubscription(incoming(), businessId) &&
+                       (
+                         isPlatformAdmin() ||
+                         (incoming().ownerId == request.auth.uid &&
+                          incoming().planId == 'FREE' &&
+                          incoming().status in ['TRIAL', 'ACTIVE'])
+                       );
+      allow update: if isSignedIn() && isValidId(businessId) &&
+                       isValidSubscription(incoming(), businessId) &&
+                       isPlatformAdmin();
+      allow delete: if isPlatformAdmin() && isValidId(businessId);
+    }
+
+    // 7. Audit Logs (Append-only; privileged ADMIN_*/SUPER_ADMIN_* entries written strictly by Cloud Functions / Admin SDK)
+    match /auditLogs/{logId} {
+      allow get, list: if isPlatformAdmin();
+      allow create: if isSignedIn() && isValidId(logId) &&
+                       isValidAuditLog(incoming()) &&
+                       incoming().actorUid == request.auth.uid &&
+                       !incoming().action.matches('^(ADMIN_|SUPER_ADMIN_).*');
+      allow update, delete: if false;
+    }
+  }
+}

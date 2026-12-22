@@ -1,0 +1,397 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CreditCard
+import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.Warehouse
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.core.stringsFor
+import com.example.ui.components.WorkspaceSwitcherChip
+import com.example.ui.components.WorkspaceSwitcherSheet
+import com.example.ui.state.AppDestination
+import com.example.ui.state.AppViewModel
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun MainShell(
+    viewModel: AppViewModel,
+    onSignOut: () -> Unit
+) {
+    val initialized by viewModel.initialized.collectAsStateWithLifecycle()
+    val businesses by viewModel.businesses.collectAsStateWithLifecycle()
+    val activeBusiness by viewModel.activeBusiness.collectAsStateWithLifecycle()
+    val showSetupWizard by viewModel.showSetupWizard.collectAsStateWithLifecycle()
+    val destination by viewModel.selectedDestination.collectAsStateWithLifecycle()
+    val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
+    val language by viewModel.language.collectAsStateWithLifecycle()
+    val isBusy by viewModel.busy.collectAsStateWithLifecycle()
+    val isPlatformAdmin by viewModel.isPlatformAdmin.collectAsStateWithLifecycle()
+
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val templates by viewModel.templates.collectAsStateWithLifecycle()
+    val billingRecords by viewModel.billingRecords.collectAsStateWithLifecycle()
+    val inventoryTx by viewModel.inventoryTransactions.collectAsStateWithLifecycle()
+    val members by viewModel.members.collectAsStateWithLifecycle()
+    val usageCounter by viewModel.usageCounter.collectAsStateWithLifecycle()
+    val subscription by viewModel.subscription.collectAsStateWithLifecycle()
+    val plans by viewModel.plans.collectAsStateWithLifecycle()
+    val focusedProductId by viewModel.focusedProductId.collectAsStateWithLifecycle()
+    val bulkPreselectedQuantities by viewModel.bulkPreselectedQuantities.collectAsStateWithLifecycle()
+
+    val adminBusinesses by viewModel.adminBusinesses.collectAsStateWithLifecycle()
+    val adminSubs by viewModel.adminSubscriptions.collectAsStateWithLifecycle()
+    val adminUsers by viewModel.adminUsers.collectAsStateWithLifecycle()
+    val adminLogs by viewModel.adminAuditLogs.collectAsStateWithLifecycle()
+    val adminSecurityLogs by viewModel.adminSecurityLogs.collectAsStateWithLifecycle()
+    val adminPlatformAdmins by viewModel.adminPlatformAdmins.collectAsStateWithLifecycle()
+    val adminInvites by viewModel.adminInvites.collectAsStateWithLifecycle()
+    val adminAuthStatus by viewModel.adminAuthStatus.collectAsStateWithLifecycle()
+    val adminBackendNotice by viewModel.adminBackendNotice.collectAsStateWithLifecycle()
+    val userNotifications by viewModel.userNotifications.collectAsStateWithLifecycle()
+
+    val strings = stringsFor(language)
+    val snackbarHostState = remember { SnackbarHostState() }
+    var showWorkspaceSheet by remember { mutableStateOf(false) }
+    var showMoreSheet by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        viewModel.messages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    if (!initialized) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
+        return
+    }
+
+    if (businesses.isEmpty() || showSetupWizard || activeBusiness == null) {
+        BusinessSetupWizard(
+            userEmail = viewModel.currentUserEmail,
+            userDisplayName = viewModel.currentUserDisplayName,
+            isPlatformAdmin = isPlatformAdmin,
+            isBusy = isBusy,
+            canCancel = businesses.isNotEmpty(),
+            onCancel = { viewModel.openSetupWizard(false) },
+            onComplete = { biz -> viewModel.createBusiness(biz) }
+        )
+        return
+    }
+
+    if (destination != AppDestination.DASHBOARD) {
+        BackHandler { viewModel.navigateTo(AppDestination.DASHBOARD) }
+    }
+
+    val business = activeBusiness!!
+    val activePlan = plans.firstOrNull { it.planCode == (subscription?.planId ?: business.planId) }
+
+    val primaryNavItems = listOf(
+        Triple(AppDestination.DASHBOARD, strings.navDashboard, Icons.Default.Dashboard),
+        Triple(AppDestination.PRODUCTS, strings.navProducts, Icons.Default.Inventory2),
+        Triple(AppDestination.LABEL_STUDIO, strings.navLabelStudio, Icons.Default.Style),
+        Triple(AppDestination.BARCODE_QR, strings.navBarcodeQr, Icons.Default.QrCode2),
+    )
+
+    val allNavItems = buildList {
+        addAll(primaryNavItems)
+        add(Triple(AppDestination.HISTORY, strings.navHistory, Icons.Default.History))
+        add(Triple(AppDestination.INVENTORY, strings.navInventory, Icons.Default.Warehouse))
+        add(Triple(AppDestination.TEAM, strings.navTeam, Icons.Default.Group))
+        add(Triple(AppDestination.SUBSCRIPTION, strings.navSubscription, Icons.Default.CreditCard))
+        add(Triple(AppDestination.SETTINGS, strings.navSettings, Icons.Default.Settings))
+        if (isPlatformAdmin) add(Triple(AppDestination.SUPER_ADMIN, strings.navSuperAdmin, Icons.Default.Shield))
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 600.dp
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            containerColor = MaterialTheme.colorScheme.background,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    ),
+                    title = {
+                        WorkspaceSwitcherChip(
+                            business = business,
+                            onClick = { showWorkspaceSheet = true }
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = { viewModel.toggleLanguage() }) {
+                            Icon(Icons.Default.Language, contentDescription = "Toggle English or Bangla")
+                        }
+                        IconButton(onClick = { viewModel.toggleDarkTheme() }) {
+                            Icon(
+                                if (darkTheme) Icons.Default.LightMode else Icons.Default.DarkMode,
+                                contentDescription = "Toggle theme"
+                            )
+                        }
+                    }
+                )
+            },
+            bottomBar = {
+                if (!isWide) {
+                    NavigationBar {
+                        primaryNavItems.forEach { (dest, label, icon) ->
+                            NavigationBarItem(
+                                selected = destination == dest,
+                                onClick = { viewModel.navigateTo(dest) },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1) }
+                            )
+                        }
+                        NavigationBarItem(
+                            selected = destination !in primaryNavItems.map { it.first },
+                            onClick = { showMoreSheet = true },
+                            icon = { Icon(Icons.Default.Menu, contentDescription = strings.navMore) },
+                            label = { Text(strings.navMore, maxLines = 1) }
+                        )
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (isWide) {
+                    NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                        allNavItems.forEach { (dest, label, icon) ->
+                            NavigationRailItem(
+                                selected = destination == dest,
+                                onClick = { viewModel.navigateTo(dest) },
+                                icon = { Icon(icon, contentDescription = label) },
+                                label = { Text(label, maxLines = 1) }
+                            )
+                        }
+                    }
+                }
+
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    when (destination) {
+                        AppDestination.DASHBOARD -> DashboardScreen(
+                            business = business,
+                            products = products,
+                            billingRecords = billingRecords,
+                            usageCounter = usageCounter,
+                            subscription = subscription,
+                            activePlan = activePlan,
+                            isPlatformAdmin = isPlatformAdmin,
+                            strings = strings,
+                            onNavigate = { viewModel.navigateTo(it) }
+                        )
+                        AppDestination.PRODUCTS -> ProductsScreen(
+                            business = business,
+                            products = products,
+                            onSaveProduct = viewModel::saveProduct,
+                            onDeleteProduct = viewModel::deleteProduct,
+                            onImportProducts = viewModel::importProducts,
+                            onOpenLabelStudio = { p -> viewModel.navigateTo(AppDestination.LABEL_STUDIO, p.id) }
+                        )
+                        AppDestination.LABEL_STUDIO -> LabelStudioScreen(
+                            business = business,
+                            products = products,
+                            savedTemplates = templates,
+                            focusedProductId = focusedProductId,
+                            bulkPreselectedQuantities = bulkPreselectedQuantities,
+                            onClearBulkPreselection = viewModel::clearBulkPreselection,
+                            onSaveTemplate = viewModel::saveTemplate,
+                            onBatchGenerated = viewModel::recordBillingBatch,
+                            onBulkBatchGenerated = viewModel::recordBulkBillingBatch,
+                            onMessage = viewModel::emitMessage
+                        )
+                        AppDestination.BARCODE_QR -> BarcodeQrScreen(
+                            business = business,
+                            products = products,
+                            onTrackGeneration = viewModel::trackCodeGeneration,
+                            onMessage = viewModel::emitMessage
+                        )
+                        AppDestination.HISTORY -> HistoryScreen(
+                            business = business,
+                            records = billingRecords,
+                            products = products,
+                            onDuplicateBatch = viewModel::duplicateBatchToBulk,
+                            onMessage = viewModel::emitMessage
+                        )
+                        AppDestination.INVENTORY -> InventoryScreen(
+                            products = products,
+                            transactions = inventoryTx,
+                            onAdjustStock = viewModel::adjustStock
+                        )
+                        AppDestination.TEAM -> TeamScreen(
+                            business = business,
+                            members = members,
+                            staffLimit = activePlan?.staffLimit ?: 1L,
+                            onInvite = viewModel::inviteStaff,
+                            onUpdateRole = viewModel::updateMemberRole
+                        )
+                        AppDestination.SUBSCRIPTION -> SubscriptionScreen(
+                            business = business,
+                            subscription = subscription,
+                            plans = plans,
+                            usageCounter = usageCounter,
+                            productCount = products.size,
+                            staffCount = members.size,
+                            onMessage = viewModel::emitMessage
+                        )
+                        AppDestination.SETTINGS -> BusinessSettingsScreen(
+                            business = business,
+                            darkTheme = darkTheme,
+                            adminAuthStatus = adminAuthStatus,
+                            unreadNotifications = userNotifications.filter { !it.read },
+                            onRefreshAdminClaims = { viewModel.refreshAdminClaims(forceRefresh = true, showToast = true) },
+                            onMarkNotificationRead = viewModel::markNotificationRead,
+                            onToggleTheme = viewModel::toggleDarkTheme,
+                            onSave = viewModel::updateBusiness,
+                            onSignOut = onSignOut
+                        )
+                        AppDestination.SUPER_ADMIN -> SuperAdminScreen(
+                            currentUserUid = viewModel.currentUserId,
+                            authStatus = adminAuthStatus,
+                            backendNotice = adminBackendNotice,
+                            allBusinesses = adminBusinesses,
+                            allSubscriptions = adminSubs,
+                            allUsers = adminUsers,
+                            platformAdmins = adminPlatformAdmins,
+                            adminInvites = adminInvites,
+                            plans = plans,
+                            auditLogs = adminLogs,
+                            adminSecurityLogs = adminSecurityLogs,
+                            onSetBusinessStatus = viewModel::adminSetBusinessStatus,
+                            onAssignPlan = viewModel::adminAssignPlan,
+                            onSavePlan = viewModel::adminSavePlan,
+                            onSetUserStatus = viewModel::adminSetUserStatus,
+                            onRefreshClaims = { viewModel.refreshAdminClaims(forceRefresh = true, showToast = true) },
+                            onRefreshOverview = { viewModel.refreshAdminOverview() },
+                            onInviteAdmin = viewModel::adminInviteSuperAdmin,
+                            onGrantAdminByEmail = viewModel::adminGrantSuperAdminByEmail,
+                            onRevokeAdmin = viewModel::adminRevokeSuperAdmin,
+                            onCancelInvite = viewModel::adminCancelAdminInvite
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showWorkspaceSheet) {
+        WorkspaceSwitcherSheet(
+            businesses = businesses,
+            activeBusinessId = business.id,
+            isPlatformAdmin = isPlatformAdmin,
+            onSelect = viewModel::switchBusiness,
+            onCreateNew = { viewModel.openSetupWizard(true) },
+            onOpenSuperAdmin = { viewModel.navigateTo(AppDestination.SUPER_ADMIN) },
+            onDismiss = { showWorkspaceSheet = false }
+        )
+    }
+
+    if (showMoreSheet) {
+        ModalBottomSheet(onDismissRequest = { showMoreSheet = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 28.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text("Workspace Modules", style = MaterialTheme.typography.titleLarge)
+                Spacer(Modifier.size(8.dp))
+                MoreRow(strings.navHistory, Icons.Default.History) {
+                    showMoreSheet = false; viewModel.navigateTo(AppDestination.HISTORY)
+                }
+                MoreRow(strings.navInventory, Icons.Default.Warehouse) {
+                    showMoreSheet = false; viewModel.navigateTo(AppDestination.INVENTORY)
+                }
+                MoreRow(strings.navTeam, Icons.Default.Group) {
+                    showMoreSheet = false; viewModel.navigateTo(AppDestination.TEAM)
+                }
+                MoreRow(strings.navSubscription, Icons.Default.CreditCard) {
+                    showMoreSheet = false; viewModel.navigateTo(AppDestination.SUBSCRIPTION)
+                }
+                MoreRow(strings.navSettings, Icons.Default.Settings) {
+                    showMoreSheet = false; viewModel.navigateTo(AppDestination.SETTINGS)
+                }
+                if (isPlatformAdmin) {
+                    HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
+                    MoreRow(strings.navSuperAdmin, Icons.Default.Shield) {
+                        showMoreSheet = false; viewModel.navigateTo(AppDestination.SUPER_ADMIN)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreRow(label: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 14.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(14.dp))
+        Text(label, style = MaterialTheme.typography.titleMedium)
+    }
+}

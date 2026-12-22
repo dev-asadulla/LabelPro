@@ -1,0 +1,6 @@
+{
+  "name": "LabelPro Business",
+  "description": "Hybrid multi-tenant SaaS platform for product management, barcode and QR generation, custom label design, PDF printing, inventory tracking, billing history, subscriptions, and platform administration.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
