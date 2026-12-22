@@ -448,6 +448,9 @@ object PdfEngine {
         val parts = buildList {
             if (template.customText.isNotBlank()) add(template.customText.trim())
             if (template.showFooterPhone && business.phone.isNotBlank()) add(business.phone.trim())
+            if (template.showFooterWebsite && business.website.isNotBlank()) add(business.website.trim())
+            if (template.showFooterEmail && business.email.isNotBlank()) add(business.email.trim())
+            if (template.showFooterAddress && business.address.isNotBlank()) add(business.address.trim())
         }
         return parts.joinToString(" • ")
     }

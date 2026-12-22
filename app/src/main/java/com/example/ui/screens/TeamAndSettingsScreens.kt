@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.OpenInBrowser
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -45,6 +46,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.core.BillingEngine
 import com.example.core.CurrencyFormatter
 import com.example.data.model.AdminAuthStatus
 import com.example.data.model.Business
@@ -63,10 +65,13 @@ fun TeamScreen(
     business: Business,
     members: List<BusinessMember>,
     staffLimit: Long,
+    currentRole: BusinessRole,
     onInvite: (String, String, String) -> Unit,
     onUpdateRole: (String, String, String) -> Unit
 ) {
     var showInvite by remember { mutableStateOf(false) }
+    val canManageStaff = BillingEngine.RolePermissions.canManageStaff(currentRole)
+    val assignable = BusinessRole.assignableRoles
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -79,24 +84,33 @@ fun TeamScreen(
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Team & RBAC Access", style = MaterialTheme.typography.titleLarge)
-                        Text(
-                            "${members.size} / $staffLimit member slots on ${business.planId} plan",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Team & RBAC Access", style = MaterialTheme.typography.titleLarge)
+                            Text(
+                                "${members.size} / $staffLimit member slots on ${business.planId} plan",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (canManageStaff) {
+                            Button(onClick = { showInvite = true }) {
+                                Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Invite")
+                            }
+                        }
                     }
-                    Button(onClick = { showInvite = true }) {
-                        Icon(Icons.Default.PersonAdd, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Invite")
-                    }
+                    Text(
+                        "Roles: Manager (all ops except staff/profile), Cashier (billing & customers), Inventory Staff (products & stock), Viewer (read-only). Workspace staff can never access Super Admin.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -119,21 +133,21 @@ fun TeamScreen(
                             Text(m.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            StatusPill(m.role, Sky500)
+                            StatusPill(BusinessRole.fromRaw(m.role).displayName, Sky500)
                             StatusPill(m.status, statusColor(m.status))
                         }
                     }
-                    if (m.role != "OWNER") {
+                    if (canManageStaff && m.role != BusinessRole.OWNER.name) {
                         Spacer(Modifier.height(8.dp))
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
-                            listOf("MANAGER", "STAFF", "VIEWER").forEach { role ->
+                            assignable.forEach { role ->
                                 FilterChip(
-                                    selected = m.role == role,
-                                    onClick = { onUpdateRole(m.id, role, m.status) },
-                                    label = { Text(role) }
+                                    selected = m.role == role.name,
+                                    onClick = { onUpdateRole(m.id, role.name, m.status) },
+                                    label = { Text(role.displayName) }
                                 )
                             }
                             if (m.status != "REVOKED") {
@@ -149,7 +163,7 @@ fun TeamScreen(
     if (showInvite) {
         var email by remember { mutableStateOf("") }
         var name by remember { mutableStateOf("") }
-        var role by remember { mutableStateOf(BusinessRole.STAFF.name) }
+        var role by remember { mutableStateOf(BusinessRole.CASHIER.name) }
         AlertDialog(
             onDismissRequest = { showInvite = false },
             title = { Text("Invite Staff Member") },
@@ -157,9 +171,10 @@ fun TeamScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Google Email *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("MANAGER", "STAFF", "VIEWER").forEach { r ->
-                            FilterChip(selected = role == r, onClick = { role = r }, label = { Text(r) })
+                    Text("Assign Role", style = MaterialTheme.typography.labelMedium)
+                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        assignable.forEach { r ->
+                            FilterChip(selected = role == r.name, onClick = { role = r.name }, label = { Text(r.displayName) })
                         }
                     }
                 }
@@ -179,23 +194,34 @@ fun TeamScreen(
 fun BusinessSettingsScreen(
     business: Business,
     darkTheme: Boolean,
+    currentRole: BusinessRole,
     adminAuthStatus: AdminAuthStatus,
     unreadNotifications: List<UserNotification>,
     onRefreshAdminClaims: () -> Unit,
     onMarkNotificationRead: (String) -> Unit,
     onToggleTheme: () -> Unit,
     onSave: (Business) -> Unit,
+    onMessage: (String) -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
+    val canEditProfile = BillingEngine.RolePermissions.canEditBusinessProfile(currentRole)
+
     var name by remember(business.id) { mutableStateOf(business.name) }
     var ownerName by remember(business.id) { mutableStateOf(business.ownerName) }
+    var description by remember(business.id) { mutableStateOf(business.description) }
     var phone by remember(business.id) { mutableStateOf(business.phone) }
+    var whatsapp by remember(business.id) { mutableStateOf(business.whatsapp) }
     var email by remember(business.id) { mutableStateOf(business.email) }
     var address by remember(business.id) { mutableStateOf(business.address) }
     var city by remember(business.id) { mutableStateOf(business.city) }
     var country by remember(business.id) { mutableStateOf(business.country) }
     var website by remember(business.id) { mutableStateOf(business.website) }
+    var facebookUrl by remember(business.id) { mutableStateOf(business.facebookUrl) }
+    var instagramUrl by remember(business.id) { mutableStateOf(business.instagramUrl) }
+    var youtubeUrl by remember(business.id) { mutableStateOf(business.youtubeUrl) }
+    var tiktokUrl by remember(business.id) { mutableStateOf(business.tiktokUrl) }
+    var mapsUrl by remember(business.id) { mutableStateOf(business.mapsUrl) }
     var taxId by remember(business.id) { mutableStateOf(business.taxId) }
     var currency by remember(business.id) { mutableStateOf(business.currency) }
     var language by remember(business.id) { mutableStateOf(business.language) }
@@ -203,11 +229,12 @@ fun BusinessSettingsScreen(
     var showBizOnLabels by remember(business.id) { mutableStateOf(business.showBusinessInfoOnLabels) }
     var defW by remember(business.id) { mutableStateOf(business.defaultLabelWidthMm.toString()) }
     var defH by remember(business.id) { mutableStateOf(business.defaultLabelHeightMm.toString()) }
+    var showLandingPreview by remember { mutableStateOf(false) }
 
     val logoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
-        if (uri != null) {
+        if (uri != null && canEditProfile) {
             encodeLogoUriToDataUrl(context, uri)?.let { logoDataUrl = it }
         }
     }
@@ -224,35 +251,65 @@ fun BusinessSettingsScreen(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
             ) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Branding & Business Profile", style = MaterialTheme.typography.titleLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Business Profile & Contact", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                        TextButton(onClick = { showLandingPreview = true }) {
+                            Icon(Icons.Default.OpenInBrowser, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Preview Card")
+                        }
+                    }
+                    if (!canEditProfile) {
+                        Text(
+                            "Only the Business Owner can modify workspace branding and contact links.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         BusinessLogoAvatar(logoDataUrl, name, size = 58.dp)
-                        OutlinedButton(onClick = {
-                            logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
-                        }) {
-                            Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (logoDataUrl.isBlank()) "Upload Logo" else "Replace")
-                        }
-                        if (logoDataUrl.isNotBlank()) {
-                            IconButton(onClick = { logoDataUrl = "" }) {
-                                Icon(Icons.Default.DeleteOutline, contentDescription = "Remove logo")
+                        if (canEditProfile) {
+                            OutlinedButton(onClick = {
+                                logoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                            }) {
+                                Icon(Icons.Default.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(if (logoDataUrl.isBlank()) "Upload Logo" else "Replace")
+                            }
+                            if (logoDataUrl.isNotBlank()) {
+                                IconButton(onClick = { logoDataUrl = "" }) {
+                                    Icon(Icons.Default.DeleteOutline, contentDescription = "Remove logo")
+                                }
                             }
                         }
                     }
-                    OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, label = { Text("Owner Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = name, onValueChange = { name = it }, enabled = canEditProfile, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, enabled = canEditProfile, label = { Text("Owner Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = description, onValueChange = { description = it }, enabled = canEditProfile, label = { Text("Description / Bio") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = phone, onValueChange = { phone = it }, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = taxId, onValueChange = { taxId = it }, label = { Text("VAT / Tax ID") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = phone, onValueChange = { phone = it }, enabled = canEditProfile, label = { Text("Phone") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = whatsapp, onValueChange = { whatsapp = it }, enabled = canEditProfile, label = { Text("WhatsApp") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
-                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Email") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = city, onValueChange = { city = it }, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = country, onValueChange = { country = it }, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = email, onValueChange = { email = it }, enabled = canEditProfile, label = { Text("Email") }, singleLine = true, modifier = Modifier.weight(1.2f))
+                        OutlinedTextField(value = taxId, onValueChange = { taxId = it }, enabled = canEditProfile, label = { Text("VAT / Tax ID") }, singleLine = true, modifier = Modifier.weight(0.8f))
                     }
-                    OutlinedTextField(value = website, onValueChange = { website = it }, label = { Text("Website") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = address, onValueChange = { address = it }, enabled = canEditProfile, label = { Text("Address") }, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(value = city, onValueChange = { city = it }, enabled = canEditProfile, label = { Text("City") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = country, onValueChange = { country = it }, enabled = canEditProfile, label = { Text("Country") }, singleLine = true, modifier = Modifier.weight(1f))
+                    }
+                    OutlinedTextField(value = website, onValueChange = { website = it }, enabled = canEditProfile, label = { Text("Website URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = mapsUrl, onValueChange = { mapsUrl = it }, enabled = canEditProfile, label = { Text("Google Maps URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Social Links (used in QR & Contact Card)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    OutlinedTextField(value = facebookUrl, onValueChange = { facebookUrl = it }, enabled = canEditProfile, label = { Text("Facebook Page URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = instagramUrl, onValueChange = { instagramUrl = it }, enabled = canEditProfile, label = { Text("Instagram URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = youtubeUrl, onValueChange = { youtubeUrl = it }, enabled = canEditProfile, label = { Text("YouTube Channel URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = tiktokUrl, onValueChange = { tiktokUrl = it }, enabled = canEditProfile, label = { Text("TikTok URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             }
         }
@@ -268,50 +325,59 @@ fun BusinessSettingsScreen(
                     Text("Preferences & Defaults", style = MaterialTheme.typography.titleLarge)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         CurrencyFormatter.supportedCurrencies.forEach { c ->
-                            FilterChip(selected = currency == c, onClick = { currency = c }, label = { Text(c) })
+                            FilterChip(selected = currency == c, onClick = { if (canEditProfile) currency = c }, label = { Text(c) })
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = language == "en", onClick = { language = "en" }, label = { Text("English") })
-                        FilterChip(selected = language == "bn", onClick = { language = "bn" }, label = { Text("বাংলা") })
+                        FilterChip(selected = language == "en", onClick = { if (canEditProfile) language = "en" }, label = { Text("English") })
+                        FilterChip(selected = language == "bn", onClick = { if (canEditProfile) language = "bn" }, label = { Text("বাংলা") })
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(value = defW, onValueChange = { defW = it.filter(Char::isDigit) }, label = { Text("Default W (mm)") }, singleLine = true, modifier = Modifier.weight(1f))
-                        OutlinedTextField(value = defH, onValueChange = { defH = it.filter(Char::isDigit) }, label = { Text("Default H (mm)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = defW, onValueChange = { defW = it.filter(Char::isDigit) }, enabled = canEditProfile, label = { Text("Default W (mm)") }, singleLine = true, modifier = Modifier.weight(1f))
+                        OutlinedTextField(value = defH, onValueChange = { defH = it.filter(Char::isDigit) }, enabled = canEditProfile, label = { Text("Default H (mm)") }, singleLine = true, modifier = Modifier.weight(1f))
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Show business details on labels")
-                        Switch(checked = showBizOnLabels, onCheckedChange = { showBizOnLabels = it })
+                        Switch(checked = showBizOnLabels, enabled = canEditProfile, onCheckedChange = { showBizOnLabels = it })
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Dark Theme")
                         Switch(checked = darkTheme, onCheckedChange = { onToggleTheme() })
                     }
-                    Button(
-                        onClick = {
-                            onSave(
-                                business.copy(
-                                    name = name,
-                                    ownerName = ownerName,
-                                    phone = phone,
-                                    email = email,
-                                    address = address,
-                                    city = city,
-                                    country = country,
-                                    website = website,
-                                    taxId = taxId,
-                                    currency = currency,
-                                    language = language,
-                                    logoDataUrl = logoDataUrl,
-                                    showBusinessInfoOnLabels = showBizOnLabels,
-                                    defaultLabelWidthMm = (defW.toLongOrNull() ?: 50L).coerceIn(15L, 210L),
-                                    defaultLabelHeightMm = (defH.toLongOrNull() ?: 30L).coerceIn(10L, 297L)
+                    if (canEditProfile) {
+                        Button(
+                            onClick = {
+                                onSave(
+                                    business.copy(
+                                        name = name.trim(),
+                                        ownerName = ownerName.trim(),
+                                        description = description.trim(),
+                                        phone = phone.trim(),
+                                        whatsapp = whatsapp.trim(),
+                                        email = email.trim(),
+                                        address = address.trim(),
+                                        city = city.trim(),
+                                        country = country.trim(),
+                                        website = website.trim(),
+                                        facebookUrl = facebookUrl.trim(),
+                                        instagramUrl = instagramUrl.trim(),
+                                        youtubeUrl = youtubeUrl.trim(),
+                                        tiktokUrl = tiktokUrl.trim(),
+                                        mapsUrl = mapsUrl.trim(),
+                                        taxId = taxId.trim(),
+                                        currency = currency,
+                                        language = language,
+                                        logoDataUrl = logoDataUrl,
+                                        showBusinessInfoOnLabels = showBizOnLabels,
+                                        defaultLabelWidthMm = (defW.toLongOrNull() ?: 50L).coerceIn(15L, 210L),
+                                        defaultLabelHeightMm = (defH.toLongOrNull() ?: 30L).coerceIn(10L, 297L)
+                                    )
                                 )
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth().height(50.dp),
-                        shape = RoundedCornerShape(14.dp)
-                    ) { Text("Save Business Settings") }
+                            },
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(14.dp)
+                        ) { Text("Save Business Settings") }
+                    }
                 }
             }
         }
@@ -381,5 +447,29 @@ fun BusinessSettingsScreen(
             ) { Text("Sign Out") }
             Spacer(Modifier.height(16.dp))
         }
+    }
+
+    if (showLandingPreview) {
+        BusinessProfileLandingDialog(
+            business = business.copy(
+                name = name,
+                description = description,
+                phone = phone,
+                whatsapp = whatsapp,
+                email = email,
+                address = address,
+                city = city,
+                country = country,
+                website = website,
+                facebookUrl = facebookUrl,
+                instagramUrl = instagramUrl,
+                youtubeUrl = youtubeUrl,
+                tiktokUrl = tiktokUrl,
+                mapsUrl = mapsUrl,
+                logoDataUrl = logoDataUrl
+            ),
+            onDismiss = { showLandingPreview = false },
+            onMessage = onMessage
+        )
     }
 }

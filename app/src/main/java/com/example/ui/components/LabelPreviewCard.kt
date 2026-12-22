@@ -100,7 +100,17 @@ fun LabelPreviewCard(
     }
     val hasHeader = (template.showBusinessName && business.name.isNotBlank()) ||
         (template.showLogo && logoBitmap != null)
-    val footerText = remember(template.customText, template.showFooterPhone, business.phone) {
+    val footerText = remember(
+        template.customText,
+        template.showFooterPhone,
+        template.showFooterWebsite,
+        template.showFooterEmail,
+        template.showFooterAddress,
+        business.phone,
+        business.website,
+        business.email,
+        business.address
+    ) {
         PdfEngine.buildFooterText(template, business)
     }
     val hasFooter = footerText.isNotBlank()

@@ -86,6 +86,13 @@ service cloud.firestore {
              isOptionalString(data, 'city', 80) &&
              isOptionalString(data, 'category', 80) &&
              isOptionalString(data, 'website', 240) &&
+             isOptionalString(data, 'whatsapp', 40) &&
+             isOptionalString(data, 'facebookUrl', 240) &&
+             isOptionalString(data, 'instagramUrl', 240) &&
+             isOptionalString(data, 'youtubeUrl', 240) &&
+             isOptionalString(data, 'tiktokUrl', 240) &&
+             isOptionalString(data, 'mapsUrl', 400) &&
+             isOptionalString(data, 'description', 600) &&
              isOptionalString(data, 'taxId', 80) &&
              isOptionalString(data, 'logoDataUrl', 180000) &&
              data.currency in ['BDT', 'USD', 'EUR', 'GBP', 'INR'] &&
@@ -110,7 +117,7 @@ service cloud.firestore {
              isOptionalString(data, 'userId', 128) &&
              data.email is string && data.email.size() <= 180 &&
              data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
-             data.role in ['OWNER', 'MANAGER', 'STAFF', 'VIEWER'] &&
+             data.role in ['OWNER', 'MANAGER', 'CASHIER', 'INVENTORY_STAFF', 'STAFF', 'VIEWER'] &&
              data.status in ['ACTIVE', 'INVITED', 'REVOKED'] &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -140,6 +147,7 @@ service cloud.firestore {
              isOptionalString(data, 'batchNumber', 64) &&
              isOptionalString(data, 'mfgDate', 32) &&
              isOptionalString(data, 'expiryDate', 32) &&
+             (!('variants' in data) || (data.variants is list && data.variants.size() <= 40)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -163,6 +171,9 @@ service cloud.firestore {
              (!('showMfgDate' in data) || data.showMfgDate is bool) &&
              (!('showExpiryDate' in data) || data.showExpiryDate is bool) &&
              (!('showFooterPhone' in data) || data.showFooterPhone is bool) &&
+             (!('showFooterWebsite' in data) || data.showFooterWebsite is bool) &&
+             (!('showFooterEmail' in data) || data.showFooterEmail is bool) &&
+             (!('showFooterAddress' in data) || data.showFooterAddress is bool) &&
              isOptionalString(data, 'customText', 120) &&
              isOptionalString(data, 'footerAlign', 16) &&
              isOptionalString(data, 'codeMode', 20) &&
@@ -214,13 +225,111 @@ service cloud.firestore {
              isMemberListValid(data.memberUids) &&
              data.productId is string && data.productId.size() <= 128 &&
              data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 160 &&
-             data.type in ['STOCK_IN', 'STOCK_OUT', 'ADJUSTMENT'] &&
+             data.type in ['STOCK_IN', 'STOCK_OUT', 'ADJUSTMENT', 'SALE', 'SALE_RETURN', 'PURCHASE'] &&
              data.quantityDelta is int &&
              data.previousStock is int && data.previousStock >= 0 &&
              data.newStock is int && data.newStock >= 0 &&
              isOptionalString(data, 'note', 240) &&
              data.createdBy is string && data.createdBy.size() <= 128 &&
              isValidTimestamp(data.createdAt);
+    }
+
+    function isValidInvoice(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 48 &&
+             data.status in ['DRAFT', 'COMPLETED', 'CANCELLED'] &&
+             isOptionalString(data, 'customerId', 128) &&
+             data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 120 &&
+             isOptionalString(data, 'customerPhone', 40) &&
+             data.items is list && data.items.size() <= 150 &&
+             data.itemCount is int && data.itemCount >= 0 && data.itemCount <= 150 &&
+             data.totalQuantity is int && data.totalQuantity >= 0 && data.totalQuantity <= 10000000 &&
+             data.subtotal is number && data.subtotal >= 0 &&
+             data.invoiceDiscountType in ['FIXED', 'PERCENT'] &&
+             data.invoiceDiscountValue is number && data.invoiceDiscountValue >= 0 &&
+             data.invoiceDiscountAmount is number && data.invoiceDiscountAmount >= 0 &&
+             data.taxPercent is number && data.taxPercent >= 0 && data.taxPercent <= 100 &&
+             data.taxAmount is number && data.taxAmount >= 0 &&
+             data.deliveryCharge is number && data.deliveryCharge >= 0 &&
+             data.grandTotal is number && data.grandTotal >= 0 &&
+             data.paidAmount is number && data.paidAmount >= 0 &&
+             data.dueAmount is number && data.dueAmount >= 0 &&
+             data.paymentMethod in ['CASH', 'BKASH', 'NAGAD', 'BANK_TRANSFER', 'OTHER'] &&
+             data.paymentStatus in ['PAID', 'PARTIAL', 'UNPAID'] &&
+             data.currency in ['BDT', 'USD', 'EUR', 'GBP', 'INR'] &&
+             isOptionalString(data, 'notes', 500) &&
+             (!('loyaltyPointsAwarded' in data) || (data.loyaltyPointsAwarded is int && data.loyaltyPointsAwarded >= 0)) &&
+             (!('stockDeducted' in data) || data.stockDeducted is bool) &&
+             isOptionalString(data, 'cancelReason', 240) &&
+             data.createdBy is string && data.createdBy.size() <= 128 &&
+             isOptionalString(data, 'cancelledBy', 128) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt) &&
+             (!('cancelledAt' in data) || data.cancelledAt == null || isValidTimestamp(data.cancelledAt));
+    }
+
+    function isValidCustomer(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             isOptionalString(data, 'phone', 40) &&
+             isOptionalString(data, 'email', 180) &&
+             isOptionalString(data, 'address', 300) &&
+             (!('totalPurchases' in data) || (data.totalPurchases is number && data.totalPurchases >= 0)) &&
+             (!('outstandingBalance' in data) || (data.outstandingBalance is number && data.outstandingBalance >= 0)) &&
+             (!('loyaltyPoints' in data) || (data.loyaltyPoints is int && data.loyaltyPoints >= 0)) &&
+             (!('invoiceCount' in data) || (data.invoiceCount is int && data.invoiceCount >= 0)) &&
+             isOptionalString(data, 'notes', 400) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSupplier(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             isOptionalString(data, 'phone', 40) &&
+             isOptionalString(data, 'email', 180) &&
+             isOptionalString(data, 'address', 300) &&
+             isOptionalString(data, 'company', 120) &&
+             isOptionalString(data, 'notes', 400) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPurchase(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             isOptionalString(data, 'supplierId', 128) &&
+             data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 120 &&
+             isOptionalString(data, 'referenceNo', 80) &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 150 &&
+             data.totalAmount is number && data.totalAmount >= 0 &&
+             data.currency in ['BDT', 'USD', 'EUR', 'GBP', 'INR'] &&
+             isOptionalString(data, 'note', 300) &&
+             data.createdBy is string && data.createdBy.size() <= 128 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidDynamicQr(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string && data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+             data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
+             data.targetContent is string && data.targetContent.size() >= 1 && data.targetContent.size() <= 1000 &&
+             isOptionalString(data, 'fgHex', 16) &&
+             (!('sizePx' in data) || (data.sizePx is int && data.sizePx >= 128 && data.sizePx <= 2048)) &&
+             (!('errorCorrection' in data) || data.errorCorrection in ['L', 'M', 'Q', 'H']) &&
+             (!('scanCount' in data) || (data.scanCount is int && data.scanCount >= 0)) &&
+             (!('active' in data) || data.active is bool) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
     }
 
     function isValidUsageCounter(data, bizId) {
@@ -339,7 +448,7 @@ service cloud.firestore {
                        incoming().planId == 'FREE' &&
                        (!('privateOwnerWorkspace' in incoming()) || incoming().privateOwnerWorkspace == false || isPlatformAdmin()) &&
                        incoming().keys().hasAll(['ownerId', 'name', 'ownerName', 'email', 'currency', 'language', 'status', 'planId', 'memberUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerId', 'name', 'ownerName', 'email', 'phone', 'address', 'country', 'city', 'category', 'website', 'taxId', 'logoDataUrl', 'currency', 'language', 'defaultLabelWidthMm', 'defaultLabelHeightMm', 'defaultTemplate', 'showBusinessInfoOnLabels', 'privateOwnerWorkspace', 'status', 'planId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'name', 'ownerName', 'email', 'phone', 'address', 'country', 'city', 'category', 'website', 'whatsapp', 'facebookUrl', 'instagramUrl', 'youtubeUrl', 'tiktokUrl', 'mapsUrl', 'description', 'taxId', 'logoDataUrl', 'currency', 'language', 'defaultLabelWidthMm', 'defaultLabelHeightMm', 'defaultTemplate', 'showBusinessInfoOnLabels', 'privateOwnerWorkspace', 'status', 'planId', 'memberUids', 'createdAt', 'updatedAt']) &&
                        isValidBusiness(incoming());
       allow update: if isSignedIn() && isValidId(businessId) &&
                        isValidBusiness(incoming()) &&
@@ -352,9 +461,11 @@ service cloud.firestore {
                           incoming().planId == existing().planId &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
                             'name', 'ownerName', 'email', 'phone', 'address', 'country', 'city',
-                            'category', 'website', 'taxId', 'logoDataUrl', 'currency', 'language',
-                            'defaultLabelWidthMm', 'defaultLabelHeightMm', 'defaultTemplate',
-                            'showBusinessInfoOnLabels', 'privateOwnerWorkspace', 'memberUids', 'updatedAt'
+                            'category', 'website', 'whatsapp', 'facebookUrl', 'instagramUrl',
+                            'youtubeUrl', 'tiktokUrl', 'mapsUrl', 'description', 'taxId', 'logoDataUrl',
+                            'currency', 'language', 'defaultLabelWidthMm', 'defaultLabelHeightMm',
+                            'defaultTemplate', 'showBusinessInfoOnLabels', 'privateOwnerWorkspace',
+                            'memberUids', 'updatedAt'
                           ]))
                        );
       allow delete: if isPlatformAdmin() && isValidId(businessId);
@@ -388,7 +499,7 @@ service cloud.firestore {
                          request.auth.uid in incoming().memberUids &&
                          incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId &&
                          incoming().keys().hasAll(['businessId', 'ownerId', 'memberUids', 'name', 'sku', 'barcode', 'barcodeFormat', 'purchasePrice', 'sellingPrice', 'discountPercent', 'stock', 'lowStockThreshold', 'unit', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['businessId', 'ownerId', 'memberUids', 'name', 'sku', 'productCode', 'category', 'brand', 'description', 'imageDataUrl', 'barcode', 'barcodeFormat', 'isAutoBarcode', 'qrPayload', 'purchasePrice', 'sellingPrice', 'discountPercent', 'stock', 'lowStockThreshold', 'unit', 'batchNumber', 'mfgDate', 'expiryDate', 'createdAt', 'updatedAt']);
+                         incoming().keys().hasOnly(['businessId', 'ownerId', 'memberUids', 'name', 'sku', 'productCode', 'category', 'brand', 'description', 'imageDataUrl', 'barcode', 'barcodeFormat', 'isAutoBarcode', 'qrPayload', 'purchasePrice', 'sellingPrice', 'discountPercent', 'stock', 'lowStockThreshold', 'unit', 'batchNumber', 'mfgDate', 'expiryDate', 'variants', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(productId) &&
                          isValidProduct(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
@@ -398,7 +509,7 @@ service cloud.firestore {
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'name', 'sku', 'productCode', 'category', 'brand', 'description', 'imageDataUrl', 'barcode',
                            'barcodeFormat', 'isAutoBarcode', 'qrPayload', 'purchasePrice', 'sellingPrice', 'discountPercent',
-                           'stock', 'lowStockThreshold', 'unit', 'batchNumber', 'mfgDate', 'expiryDate', 'memberUids', 'updatedAt'
+                           'stock', 'lowStockThreshold', 'unit', 'batchNumber', 'mfgDate', 'expiryDate', 'variants', 'memberUids', 'updatedAt'
                          ]);
         allow delete: if isSignedIn() && isValidId(productId) && isTenantMember(existing());
       }
@@ -463,6 +574,105 @@ service cloud.firestore {
                          incoming().barcodesGenerated >= existing().barcodesGenerated &&
                          incoming().qrGenerated >= existing().qrGenerated;
         allow delete: if isPlatformAdmin() && isValidId(periodId);
+      }
+
+      // Multi-product Sales Invoices (strict tenant isolation + controlled status transitions)
+      match /invoices/{invoiceId} {
+        allow get: if isSignedIn() && isValidId(invoiceId) && (isTenantMember(existing()) || isPlatformAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(invoiceId) &&
+                         isValidInvoice(incoming(), businessId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().status in ['DRAFT', 'COMPLETED'] &&
+                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+        allow update: if isSignedIn() && isValidId(invoiceId) &&
+                         isValidInvoice(incoming(), businessId) &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isTenantMember(existing()) &&
+                         existing().status != 'CANCELLED' &&
+                         (
+                           // Drafts can be edited, completed, or cancelled
+                           existing().status == 'DRAFT' ||
+                           // Completed invoices can only update payment fields (cannot mutate items/totals/stockDeducted)
+                           (
+                             existing().status == 'COMPLETED' &&
+                             incoming().status == 'COMPLETED' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'dueAmount', 'paymentMethod', 'paymentStatus', 'updatedAt'])
+                           ) ||
+                           // Completed invoices can only transition to CANCELLED with cancel metadata
+                           (
+                             existing().status == 'COMPLETED' &&
+                             incoming().status == 'CANCELLED' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelReason', 'cancelledBy', 'cancelledAt', 'updatedAt'])
+                           )
+                         );
+        allow delete: if isSignedIn() && isValidId(invoiceId) && isTenantMember(existing()) && existing().status == 'DRAFT';
+      }
+
+      // Customers subcollection (tenant-isolated CRM)
+      match /customers/{customerId} {
+        allow get: if isSignedIn() && isValidId(customerId) && (isTenantMember(existing()) || isPlatformAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(customerId) &&
+                         isValidCustomer(incoming(), businessId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+        allow update: if isSignedIn() && isValidId(customerId) &&
+                         isValidCustomer(incoming(), businessId) &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isTenantMember(existing());
+        allow delete: if isSignedIn() && isValidId(customerId) && isTenantMember(existing());
+      }
+
+      // Suppliers subcollection
+      match /suppliers/{supplierId} {
+        allow get: if isSignedIn() && isValidId(supplierId) && (isTenantMember(existing()) || isPlatformAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(supplierId) &&
+                         isValidSupplier(incoming(), businessId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+        allow update: if isSignedIn() && isValidId(supplierId) &&
+                         isValidSupplier(incoming(), businessId) &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isTenantMember(existing());
+        allow delete: if isSignedIn() && isValidId(supplierId) && isTenantMember(existing());
+      }
+
+      // Purchase Records (append-only supply ledger)
+      match /purchases/{purchaseId} {
+        allow get: if isSignedIn() && isValidId(purchaseId) && (isTenantMember(existing()) || isPlatformAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(purchaseId) &&
+                         isValidPurchase(incoming(), businessId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().createdBy == request.auth.uid &&
+                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+        allow update, delete: if false;
+      }
+
+      // Dynamic QR Records (updatable destination without changing QR ID)
+      match /dynamicQrs/{qrId} {
+        allow get: if isSignedIn() && isValidId(qrId) && (isTenantMember(existing()) || isPlatformAdmin());
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(qrId) &&
+                         isValidDynamicQr(incoming(), businessId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+        allow update: if isSignedIn() && isValidId(qrId) &&
+                         isValidDynamicQr(incoming(), businessId) &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isTenantMember(existing());
+        allow delete: if isSignedIn() && isValidId(qrId) && isTenantMember(existing());
       }
     }
 

@@ -10,7 +10,7 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_owner_1";
 const BOB_UID = "bob_other_2";
-const ADMIN_EMAIL = "hstujunior@gmail.com";
+const ADMIN_EMAIL = "ag.developer.co@gmail.com";
 const ADMIN_UID = "super_admin_1";
 
 const [emulatorHost, emulatorPortStr] = (
@@ -468,4 +468,231 @@ test("Bulk billing batch records with item snapshots are accepted and immutable"
     aliceDb.collection("businesses").doc("biz_alice").collection("billingRecords").doc("bulk_1").update({ quantity: 1 })
   );
 });
+
+test("Multi-product invoices enforce tenant isolation, status transitions, and draft-only deletion", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(3000);
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").set(validBusinessPayload(ALICE_UID))
+  );
+  const invPayload = {
+    businessId: "biz_alice",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID],
+    invoiceNumber: "INV-202612-0001",
+    status: "DRAFT",
+    customerName: "Walk-in Customer",
+    items: Array.from({ length: 105 }, (_, i) => ({
+      productId: `p_${i}`,
+      productName: `Item ${i}`,
+      sku: `LP-${String(i).padStart(6, "0")}`,
+      quantity: 1,
+      unitPrice: 100,
+      lineDiscountAmount: 0,
+      lineTotal: 100,
+    })),
+    itemCount: 105,
+    totalQuantity: 105,
+    subtotal: 10500,
+    invoiceDiscountType: "FIXED",
+    invoiceDiscountValue: 0,
+    invoiceDiscountAmount: 0,
+    taxPercent: 5,
+    taxAmount: 525,
+    deliveryCharge: 60,
+    grandTotal: 11085,
+    paidAmount: 5000,
+    dueAmount: 6085,
+    paymentMethod: "BKASH",
+    paymentStatus: "PARTIAL",
+    currency: "BDT",
+    stockDeducted: false,
+    createdBy: ALICE_UID,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+  const invRef = aliceDb.collection("businesses").doc("biz_alice").collection("invoices").doc("inv_105");
+  await assertSucceeds(invRef.set(invPayload));
+
+  // Cross-tenant read/write blocked
+  await assertFails(bobDb.collection("businesses").doc("biz_alice").collection("invoices").doc("inv_105").get());
+  await assertFails(bobDb.collection("businesses").doc("biz_alice").collection("invoices").doc("inv_105").update({ status: "CANCELLED", updatedAt: pastDate(1000) }));
+
+  // Complete invoice
+  await assertSucceeds(invRef.update({ status: "COMPLETED", stockDeducted: true, updatedAt: pastDate(1000) }));
+  // Cannot revert completed invoice back to DRAFT or delete it
+  await assertFails(invRef.update({ status: "DRAFT", updatedAt: pastDate(500) }));
+  await assertFails(invRef.delete());
+
+  // Valid payment update on COMPLETED invoice succeeds
+  await assertSucceeds(
+    invRef.update({
+      paidAmount: 8000,
+      dueAmount: 3085,
+      paymentMethod: "CASH",
+      paymentStatus: "PARTIAL",
+      updatedAt: pastDate(480),
+    })
+  );
+  // Tampering with totals, items, invoiceNumber, or stockDeducted on COMPLETED invoice is blocked
+  await assertFails(invRef.update({ grandTotal: 1, dueAmount: 0, updatedAt: pastDate(460) }));
+  await assertFails(invRef.update({ subtotal: 100, updatedAt: pastDate(460) }));
+  await assertFails(invRef.update({ stockDeducted: false, updatedAt: pastDate(460) }));
+  await assertFails(
+    invRef.update({
+      items: [{ productId: "x", productName: "Fake", sku: "LP-000000", quantity: 1, unitPrice: 1, lineDiscountAmount: 0, lineTotal: 1 }],
+      updatedAt: pastDate(460),
+    })
+  );
+  // Tampering with grandTotal during cancellation is also blocked
+  await assertFails(
+    invRef.update({
+      status: "CANCELLED",
+      grandTotal: 0,
+      cancelReason: "Tamper",
+      cancelledBy: ALICE_UID,
+      cancelledAt: pastDate(420),
+      updatedAt: pastDate(420),
+    })
+  );
+
+  // Cancel invoice, then cancelled invoice is locked from further updates
+  await assertSucceeds(invRef.update({ status: "CANCELLED", cancelReason: "Customer returned", cancelledBy: ALICE_UID, cancelledAt: pastDate(400), updatedAt: pastDate(400) }));
+  await assertFails(invRef.update({ status: "COMPLETED", updatedAt: pastDate(200) }));
+});
+
+test("Customers, suppliers, purchases, and dynamic QRs enforce tenant isolation and append-only purchases", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(3000);
+  await assertSucceeds(aliceDb.collection("businesses").doc("biz_alice").set(validBusinessPayload(ALICE_UID)));
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").collection("customers").doc("cust_1").set({
+      businessId: "biz_alice",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      name: "Rahim Traders",
+      phone: "01700000000",
+      totalPurchases: 0,
+      outstandingBalance: 0,
+      loyaltyPoints: 0,
+      invoiceCount: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("businesses").doc("biz_alice").collection("customers").doc("cust_1").get());
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").collection("suppliers").doc("sup_1").set({
+      businessId: "biz_alice",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      name: "Dhaka Wholesale",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  const purRef = aliceDb.collection("businesses").doc("biz_alice").collection("purchases").doc("pur_1");
+  await assertSucceeds(
+    purRef.set({
+      businessId: "biz_alice",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      supplierId: "sup_1",
+      supplierName: "Dhaka Wholesale",
+      referenceNo: "PO-001",
+      items: [{ productId: "p1", productName: "Tea", sku: "LP-000001", quantity: 10, unitCost: 80, lineTotal: 800 }],
+      totalAmount: 800,
+      currency: "BDT",
+      createdBy: ALICE_UID,
+      createdAt: ts,
+    })
+  );
+  await assertFails(purRef.update({ totalAmount: 0 }));
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").collection("dynamicQrs").doc("qr_1").set({
+      businessId: "biz_alice",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      label: "Main Website",
+      category: "WEBSITE",
+      targetContent: "https://example.com",
+      fgHex: "#0EA5E9",
+      sizePx: 640,
+      errorCorrection: "M",
+      scanCount: 0,
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(bobDb.collection("businesses").doc("biz_alice").collection("dynamicQrs").doc("qr_1").get());
+});
+
+test("Non-owner tenant member cannot edit business settings, manage staff, or escalate to Super Admin", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(3000);
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").set({
+      ...validBusinessPayload(ALICE_UID),
+      memberUids: [ALICE_UID, BOB_UID],
+    })
+  );
+
+  // Non-owner member can read the business they belong to, but cannot update settings or plan
+  await assertSucceeds(bobDb.collection("businesses").doc("biz_alice").get());
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_alice").update({
+      name: "Hijacked Name",
+      updatedAt: pastDate(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_alice").update({
+      planId: "ENTERPRISE",
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Non-owner member cannot add/edit/delete staff records
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_alice").collection("members").doc("mem_fake").set({
+      businessId: "biz_alice",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, BOB_UID],
+      email: "bob@example.com",
+      displayName: "Bob",
+      role: "OWNER",
+      status: "ACTIVE",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Non-admin user cannot mark own new business as privateOwnerWorkspace or write platformAdmins
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_bob_priv").set({
+      ...validBusinessPayload(BOB_UID),
+      privateOwnerWorkspace: true,
+    })
+  );
+  await assertFails(
+    bobDb.collection("platformAdmins").doc(BOB_UID).set({
+      uid: BOB_UID,
+      email: "bob@example.com",
+      role: "super_admin",
+      status: "active",
+      createdAt: ts,
+      createdBy: BOB_UID,
+    })
+  );
+});
+
 

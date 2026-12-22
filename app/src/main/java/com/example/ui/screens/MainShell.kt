@@ -14,7 +14,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Dashboard
@@ -24,6 +27,8 @@ import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
@@ -77,13 +82,20 @@ fun MainShell(
     val darkTheme by viewModel.darkTheme.collectAsStateWithLifecycle()
     val language by viewModel.language.collectAsStateWithLifecycle()
     val isBusy by viewModel.busy.collectAsStateWithLifecycle()
+    val submittingInvoice by viewModel.submittingInvoice.collectAsStateWithLifecycle()
     val isPlatformAdmin by viewModel.isPlatformAdmin.collectAsStateWithLifecycle()
+    val currentRole by viewModel.currentRole.collectAsStateWithLifecycle()
 
     val products by viewModel.products.collectAsStateWithLifecycle()
     val templates by viewModel.templates.collectAsStateWithLifecycle()
     val billingRecords by viewModel.billingRecords.collectAsStateWithLifecycle()
     val inventoryTx by viewModel.inventoryTransactions.collectAsStateWithLifecycle()
     val members by viewModel.members.collectAsStateWithLifecycle()
+    val invoices by viewModel.invoices.collectAsStateWithLifecycle()
+    val customers by viewModel.customers.collectAsStateWithLifecycle()
+    val suppliers by viewModel.suppliers.collectAsStateWithLifecycle()
+    val purchases by viewModel.purchases.collectAsStateWithLifecycle()
+    val dynamicQrs by viewModel.dynamicQrs.collectAsStateWithLifecycle()
     val usageCounter by viewModel.usageCounter.collectAsStateWithLifecycle()
     val subscription by viewModel.subscription.collectAsStateWithLifecycle()
     val plans by viewModel.plans.collectAsStateWithLifecycle()
@@ -141,15 +153,18 @@ fun MainShell(
 
     val primaryNavItems = listOf(
         Triple(AppDestination.DASHBOARD, strings.navDashboard, Icons.Default.Dashboard),
+        Triple(AppDestination.BILLING, strings.navBilling, Icons.Default.PointOfSale),
         Triple(AppDestination.PRODUCTS, strings.navProducts, Icons.Default.Inventory2),
         Triple(AppDestination.LABEL_STUDIO, strings.navLabelStudio, Icons.Default.Style),
-        Triple(AppDestination.BARCODE_QR, strings.navBarcodeQr, Icons.Default.QrCode2),
     )
 
     val allNavItems = buildList {
         addAll(primaryNavItems)
-        add(Triple(AppDestination.HISTORY, strings.navHistory, Icons.Default.History))
+        add(Triple(AppDestination.BARCODE_QR, strings.navBarcodeQr, Icons.Default.QrCode2))
+        add(Triple(AppDestination.CUSTOMERS, strings.navCustomers, Icons.Default.People))
+        add(Triple(AppDestination.ANALYTICS, strings.navAnalytics, Icons.Default.Analytics))
         add(Triple(AppDestination.INVENTORY, strings.navInventory, Icons.Default.Warehouse))
+        add(Triple(AppDestination.HISTORY, strings.navHistory, Icons.Default.History))
         add(Triple(AppDestination.TEAM, strings.navTeam, Icons.Default.Group))
         add(Triple(AppDestination.SUBSCRIPTION, strings.navSubscription, Icons.Default.CreditCard))
         add(Triple(AppDestination.SETTINGS, strings.navSettings, Icons.Default.Settings))
@@ -213,7 +228,11 @@ fun MainShell(
                     .padding(innerPadding)
             ) {
                 if (isWide) {
-                    NavigationRail(modifier = Modifier.fillMaxHeight()) {
+                    NavigationRail(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                    ) {
                         allNavItems.forEach { (dest, label, icon) ->
                             NavigationRailItem(
                                 selected = destination == dest,
@@ -231,6 +250,7 @@ fun MainShell(
                             business = business,
                             products = products,
                             billingRecords = billingRecords,
+                            invoices = invoices,
                             usageCounter = usageCounter,
                             subscription = subscription,
                             activePlan = activePlan,
@@ -238,9 +258,26 @@ fun MainShell(
                             strings = strings,
                             onNavigate = { viewModel.navigateTo(it) }
                         )
+                        AppDestination.BILLING -> BillingScreen(
+                            business = business,
+                            products = products,
+                            customers = customers,
+                            invoices = invoices,
+                            currentRole = currentRole,
+                            isSubmitting = submittingInvoice,
+                            strings = strings,
+                            currentUserId = viewModel.currentUserId,
+                            onSaveDraft = viewModel::saveDraftInvoice,
+                            onCompleteInvoice = viewModel::completeInvoice,
+                            onDeleteDraft = viewModel::deleteDraftInvoice,
+                            onRecordPayment = viewModel::recordInvoicePayment,
+                            onCancelInvoice = viewModel::cancelInvoice,
+                            onMessage = viewModel::emitMessage
+                        )
                         AppDestination.PRODUCTS -> ProductsScreen(
                             business = business,
                             products = products,
+                            currentRole = currentRole,
                             onSaveProduct = viewModel::saveProduct,
                             onDeleteProduct = viewModel::deleteProduct,
                             onImportProducts = viewModel::importProducts,
@@ -261,8 +298,25 @@ fun MainShell(
                         AppDestination.BARCODE_QR -> BarcodeQrScreen(
                             business = business,
                             products = products,
+                            dynamicQrs = dynamicQrs,
+                            onSaveDynamicQr = viewModel::saveDynamicQr,
+                            onDeleteDynamicQr = viewModel::deleteDynamicQr,
+                            onRecordDynamicQrScan = viewModel::recordDynamicQrScan,
                             onTrackGeneration = viewModel::trackCodeGeneration,
                             onMessage = viewModel::emitMessage
+                        )
+                        AppDestination.CUSTOMERS -> CustomersScreen(
+                            business = business,
+                            customers = customers,
+                            invoices = invoices,
+                            currentRole = currentRole,
+                            onSaveCustomer = viewModel::saveCustomer,
+                            onDeleteCustomer = viewModel::deleteCustomer
+                        )
+                        AppDestination.ANALYTICS -> AnalyticsScreen(
+                            business = business,
+                            invoices = invoices,
+                            products = products
                         )
                         AppDestination.HISTORY -> HistoryScreen(
                             business = business,
@@ -272,14 +326,22 @@ fun MainShell(
                             onMessage = viewModel::emitMessage
                         )
                         AppDestination.INVENTORY -> InventoryScreen(
+                            business = business,
                             products = products,
                             transactions = inventoryTx,
-                            onAdjustStock = viewModel::adjustStock
+                            suppliers = suppliers,
+                            purchases = purchases,
+                            currentRole = currentRole,
+                            onAdjustStock = viewModel::adjustStock,
+                            onSaveSupplier = viewModel::saveSupplier,
+                            onDeleteSupplier = viewModel::deleteSupplier,
+                            onRecordPurchase = viewModel::recordPurchase
                         )
                         AppDestination.TEAM -> TeamScreen(
                             business = business,
                             members = members,
                             staffLimit = activePlan?.staffLimit ?: 1L,
+                            currentRole = currentRole,
                             onInvite = viewModel::inviteStaff,
                             onUpdateRole = viewModel::updateMemberRole
                         )
@@ -295,12 +357,14 @@ fun MainShell(
                         AppDestination.SETTINGS -> BusinessSettingsScreen(
                             business = business,
                             darkTheme = darkTheme,
+                            currentRole = currentRole,
                             adminAuthStatus = adminAuthStatus,
                             unreadNotifications = userNotifications.filter { !it.read },
                             onRefreshAdminClaims = { viewModel.refreshAdminClaims(forceRefresh = true, showToast = true) },
                             onMarkNotificationRead = viewModel::markNotificationRead,
                             onToggleTheme = viewModel::toggleDarkTheme,
                             onSave = viewModel::updateBusiness,
+                            onMessage = viewModel::emitMessage,
                             onSignOut = onSignOut
                         )
                         AppDestination.SUPER_ADMIN -> SuperAdminScreen(
@@ -349,17 +413,27 @@ fun MainShell(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
                     .padding(horizontal = 20.dp)
                     .padding(bottom = 28.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text("Workspace Modules", style = MaterialTheme.typography.titleLarge)
                 Spacer(Modifier.size(8.dp))
-                MoreRow(strings.navHistory, Icons.Default.History) {
-                    showMoreSheet = false; viewModel.navigateTo(AppDestination.HISTORY)
+                MoreRow(strings.navBarcodeQr, Icons.Default.QrCode2) {
+                    showMoreSheet = false; viewModel.navigateTo(AppDestination.BARCODE_QR)
+                }
+                MoreRow(strings.navCustomers, Icons.Default.People) {
+                    showMoreSheet = false; viewModel.navigateTo(AppDestination.CUSTOMERS)
+                }
+                MoreRow(strings.navAnalytics, Icons.Default.Analytics) {
+                    showMoreSheet = false; viewModel.navigateTo(AppDestination.ANALYTICS)
                 }
                 MoreRow(strings.navInventory, Icons.Default.Warehouse) {
                     showMoreSheet = false; viewModel.navigateTo(AppDestination.INVENTORY)
+                }
+                MoreRow(strings.navHistory, Icons.Default.History) {
+                    showMoreSheet = false; viewModel.navigateTo(AppDestination.HISTORY)
                 }
                 MoreRow(strings.navTeam, Icons.Default.Group) {
                     showMoreSheet = false; viewModel.navigateTo(AppDestination.TEAM)
@@ -387,7 +461,7 @@ private fun MoreRow(label: String, icon: ImageVector, onClick: () -> Unit) {
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 14.dp, horizontal = 4.dp),
+            .padding(vertical = 12.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)

@@ -88,6 +88,7 @@ fun BulkLabelsScreen(
     var showPreviewDialog by remember { mutableStateOf(false) }
 
     val quantities = remember { mutableStateMapOf<String, Int>() }
+    val qtyTexts = remember { mutableStateMapOf<String, String>() }
     val selectedIds = remember { mutableStateMapOf<String, Boolean>() }
 
     // Apply preselected quantities when duplicating a previous bulk batch
@@ -96,8 +97,10 @@ fun BulkLabelsScreen(
             selectedIds.clear()
             preselectedQuantities.forEach { (id, qty) ->
                 if (products.any { it.id == id }) {
+                    val safe = qty.coerceIn(1, 500)
                     selectedIds[id] = true
-                    quantities[id] = qty.coerceIn(1, 500)
+                    quantities[id] = safe
+                    qtyTexts[id] = safe.toString()
                 }
             }
             onClearPreselection()
@@ -380,18 +383,24 @@ fun BulkLabelsScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             IconButton(
                                 onClick = {
-                                    quantities[prod.id] = (qty - 1).coerceAtLeast(1)
+                                    val next = (qty - 1).coerceAtLeast(1)
+                                    quantities[prod.id] = next
+                                    qtyTexts[prod.id] = next.toString()
                                     selectedIds[prod.id] = true
                                 }
                             ) {
                                 Icon(Icons.Default.Remove, contentDescription = "Decrease quantity", modifier = Modifier.size(18.dp))
                             }
                             OutlinedTextField(
-                                value = qty.toString(),
+                                value = qtyTexts[prod.id] ?: qty.toString(),
                                 onValueChange = { raw ->
-                                    val parsed = raw.filter(Char::isDigit).toIntOrNull() ?: 1
-                                    quantities[prod.id] = parsed.coerceIn(1, 500)
-                                    selectedIds[prod.id] = true
+                                    val digits = raw.filter(Char::isDigit).take(3)
+                                    qtyTexts[prod.id] = digits
+                                    val parsed = digits.toIntOrNull()
+                                    if (parsed != null && parsed >= 1) {
+                                        quantities[prod.id] = parsed.coerceIn(1, 500)
+                                        selectedIds[prod.id] = true
+                                    }
                                 },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
@@ -399,7 +408,9 @@ fun BulkLabelsScreen(
                             )
                             IconButton(
                                 onClick = {
-                                    quantities[prod.id] = (qty + 1).coerceAtMost(500)
+                                    val next = (qty + 1).coerceAtMost(500)
+                                    quantities[prod.id] = next
+                                    qtyTexts[prod.id] = next.toString()
                                     selectedIds[prod.id] = true
                                 }
                             ) {

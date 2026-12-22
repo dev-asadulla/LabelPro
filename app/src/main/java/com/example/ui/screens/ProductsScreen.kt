@@ -57,7 +57,9 @@ import com.example.core.BarcodeEngine
 import com.example.core.CsvEngine
 import com.example.core.CurrencyFormatter
 import com.example.data.model.BarcodeFormatType
+import com.example.core.BillingEngine
 import com.example.data.model.Business
+import com.example.data.model.BusinessRole
 import com.example.data.model.Product
 import com.example.ui.components.BarcodeScannerDialog
 import com.example.ui.components.BusinessLogoAvatar
@@ -73,11 +75,13 @@ import com.example.ui.theme.Sky500
 fun ProductsScreen(
     business: Business,
     products: List<Product>,
+    currentRole: BusinessRole = BusinessRole.OWNER,
     onSaveProduct: (Product, () -> Unit) -> Unit,
     onDeleteProduct: (String) -> Unit,
     onImportProducts: (List<Product>, Int) -> Unit,
     onOpenLabelStudio: (Product) -> Unit
 ) {
+    val canManage = BillingEngine.RolePermissions.canManageProducts(currentRole)
     val context = LocalContext.current
     var search by remember { mutableStateOf("") }
     var selectedCategory by remember { mutableStateOf("All") }
@@ -129,13 +133,15 @@ fun ProductsScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { editingProduct = null; showEditor = true },
-                containerColor = Sky500,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.testTag("add_product_fab")
-            ) {
-                Icon(Icons.Default.Add, contentDescription = "Add product")
+            if (canManage) {
+                FloatingActionButton(
+                    onClick = { editingProduct = null; showEditor = true },
+                    containerColor = Sky500,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("add_product_fab")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = "Add product")
+                }
             }
         }
     ) { innerPadding ->
@@ -167,13 +173,15 @@ fun ProductsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OutlinedButton(
-                        onClick = { csvImportLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/*")) },
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text("Import CSV")
+                    if (canManage) {
+                        OutlinedButton(
+                            onClick = { csvImportLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/*")) },
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(Icons.Default.UploadFile, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Import CSV")
+                        }
                     }
                     OutlinedButton(
                         enabled = products.isNotEmpty(),
@@ -216,12 +224,14 @@ fun ProductsScreen(
                 item {
                     EmptyCatalogCard(
                         title = "No products yet",
-                        subtitle = "Add a product in seconds using just Name and Selling Price. SKU and barcode are generated automatically."
+                        subtitle = if (canManage) "Add a product in seconds using just Name and Selling Price. SKU and barcode are generated automatically." else "No products have been added to this workspace yet."
                     ) {
-                        Button(onClick = { editingProduct = null; showEditor = true }) {
-                            Icon(Icons.Default.Add, contentDescription = null)
-                            Spacer(Modifier.width(6.dp))
-                            Text("Add First Product")
+                        if (canManage) {
+                            Button(onClick = { editingProduct = null; showEditor = true }) {
+                                Icon(Icons.Default.Add, contentDescription = null)
+                                Spacer(Modifier.width(6.dp))
+                                Text("Add First Product")
+                            }
                         }
                     }
                 }
@@ -230,6 +240,7 @@ fun ProductsScreen(
                     ProductRowCard(
                         product = prod,
                         currency = business.currency,
+                        canManage = canManage,
                         onEdit = { editingProduct = prod; showEditor = true },
                         onDuplicate = {
                             val skus = products.map { it.sku }.toSet()
@@ -302,6 +313,7 @@ fun ProductsScreen(
 private fun ProductRowCard(
     product: Product,
     currency: String,
+    canManage: Boolean,
     onEdit: () -> Unit,
     onDuplicate: () -> Unit,
     onLabel: () -> Unit,
@@ -363,14 +375,16 @@ private fun ProductRowCard(
                 IconButton(onClick = onLabel) {
                     Icon(Icons.Default.Style, contentDescription = "Design label", tint = Sky500)
                 }
-                IconButton(onClick = onDuplicate) {
-                    Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate product")
-                }
-                IconButton(onClick = onEdit) {
-                    Icon(Icons.Default.Edit, contentDescription = "Edit product")
-                }
-                IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.DeleteOutline, contentDescription = "Delete product", tint = Crimson600)
+                if (canManage) {
+                    IconButton(onClick = onDuplicate) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate product")
+                    }
+                    IconButton(onClick = onEdit) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit product")
+                    }
+                    IconButton(onClick = onDelete) {
+                        Icon(Icons.Default.DeleteOutline, contentDescription = "Delete product", tint = Crimson600)
+                    }
                 }
             }
         }

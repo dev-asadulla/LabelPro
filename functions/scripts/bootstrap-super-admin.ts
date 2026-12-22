@@ -4,10 +4,10 @@
  * Usage (with Application Default Credentials or GOOGLE_APPLICATION_CREDENTIALS):
  *   cd functions
  *   npm install
- *   npm run bootstrap:super-admin -- --email=hstujunior@gmail.com
+ *   npm run bootstrap:super-admin -- --email=ag.developer.co@gmail.com
  *
  * Options:
- *   --email=<addr>   Verified email address of the registered Firebase user (required)
+ *   --email=<addr>   Verified email address of the registered Firebase user (defaults to BOOTSTRAP_ADMIN_EMAIL or ag.developer.co@gmail.com)
  *   --dry-run        Validate everything without modifying claims or Firestore
  *   --force          Allow running again even after the one-time lock doc exists
  *
@@ -34,8 +34,10 @@ import {
   withSuperAdminClaim,
 } from "../src/validators";
 
+const DEFAULT_BOOTSTRAP_SUPER_ADMIN_EMAIL = "ag.developer.co@gmail.com";
+
 function parseArgs(argv: string[]): { email: string; dryRun: boolean; force: boolean } {
-  let email = process.env.BOOTSTRAP_ADMIN_EMAIL || "";
+  let email = process.env.BOOTSTRAP_ADMIN_EMAIL || DEFAULT_BOOTSTRAP_SUPER_ADMIN_EMAIL;
   let dryRun = false;
   let force = false;
 

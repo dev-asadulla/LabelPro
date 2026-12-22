@@ -55,14 +55,18 @@ enum class LabelFooterAlign(val label: String) {
 }
 
 enum class BusinessRole(val displayName: String) {
-    OWNER("Owner"),
+    OWNER("Business Owner"),
     MANAGER("Manager"),
+    CASHIER("Cashier"),
+    INVENTORY_STAFF("Inventory Staff"),
     STAFF("Staff"),
     VIEWER("Viewer");
 
     companion object {
         fun fromRaw(raw: String): BusinessRole =
             entries.firstOrNull { it.name == raw } ?: VIEWER
+
+        val assignableRoles: List<BusinessRole> = listOf(MANAGER, CASHIER, INVENTORY_STAFF, VIEWER)
     }
 }
 
@@ -95,11 +99,59 @@ enum class SubscriptionStatus(val displayName: String) {
 enum class StockTxType(val displayName: String) {
     STOCK_IN("Stock In"),
     STOCK_OUT("Stock Out"),
-    ADJUSTMENT("Adjustment");
+    ADJUSTMENT("Adjustment"),
+    SALE("Sale"),
+    SALE_RETURN("Sale Return"),
+    PURCHASE("Purchase");
 
     companion object {
         fun fromRaw(raw: String): StockTxType =
             entries.firstOrNull { it.name == raw } ?: ADJUSTMENT
+    }
+}
+
+enum class InvoiceStatus(val displayName: String) {
+    DRAFT("Draft"),
+    COMPLETED("Completed"),
+    CANCELLED("Cancelled");
+
+    companion object {
+        fun fromRaw(raw: String): InvoiceStatus =
+            entries.firstOrNull { it.name == raw } ?: DRAFT
+    }
+}
+
+enum class InvoiceDiscountType(val displayName: String, val symbol: String) {
+    FIXED("Fixed", "৳"),
+    PERCENT("Percent", "%");
+
+    companion object {
+        fun fromRaw(raw: String): InvoiceDiscountType =
+            entries.firstOrNull { it.name == raw } ?: FIXED
+    }
+}
+
+enum class InvoicePaymentStatus(val displayName: String) {
+    PAID("Paid"),
+    PARTIAL("Partial"),
+    UNPAID("Unpaid");
+
+    companion object {
+        fun fromRaw(raw: String): InvoicePaymentStatus =
+            entries.firstOrNull { it.name == raw } ?: UNPAID
+    }
+}
+
+enum class PaymentMethod(val displayName: String) {
+    CASH("Cash"),
+    BKASH("bKash"),
+    NAGAD("Nagad"),
+    BANK_TRANSFER("Bank Transfer"),
+    OTHER("Other");
+
+    companion object {
+        fun fromRaw(raw: String): PaymentMethod =
+            entries.firstOrNull { it.name == raw } ?: CASH
     }
 }
 
@@ -217,6 +269,13 @@ data class Business(
     val city: String = "Dhaka",
     val category: String = "Retail & Commerce",
     val website: String = "",
+    val whatsapp: String = "",
+    val facebookUrl: String = "",
+    val instagramUrl: String = "",
+    val youtubeUrl: String = "",
+    val tiktokUrl: String = "",
+    val mapsUrl: String = "",
+    val description: String = "",
     val taxId: String = "",
     val logoDataUrl: String = "",
     val currency: String = "BDT",
@@ -276,6 +335,7 @@ data class Product(
     val batchNumber: String = "",
     val mfgDate: String = "",
     val expiryDate: String = "",
+    val variants: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -308,6 +368,9 @@ data class LabelTemplate(
     val showMfgDate: Boolean = false,
     val showExpiryDate: Boolean = false,
     val showFooterPhone: Boolean = false,
+    val showFooterWebsite: Boolean = false,
+    val showFooterEmail: Boolean = false,
+    val showFooterAddress: Boolean = false,
     val customText: String = "",
     val footerAlign: String = LabelFooterAlign.CENTER.name,
     val codeMode: String = "", // empty falls back to showBarcode/showQr for legacy docs
@@ -457,6 +520,148 @@ data class AuditLog(
     val action: String = "",
     val summary: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class InvoiceLineItem(
+    val productId: String = "",
+    val productName: String = "",
+    val sku: String = "",
+    val barcode: String = "",
+    val variant: String = "",
+    val unit: String = "pcs",
+    val quantity: Long = 1L,
+    val unitPrice: Double = 0.0,
+    val costPrice: Double = 0.0,
+    val discountType: String = InvoiceDiscountType.FIXED.name,
+    val discountValue: Double = 0.0,
+    val lineDiscountAmount: Double = 0.0,
+    val lineTotal: Double = 0.0
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Invoice(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val invoiceNumber: String = "",
+    val status: String = InvoiceStatus.DRAFT.name,
+    val customerId: String = "",
+    val customerName: String = "Walk-in Customer",
+    val customerPhone: String = "",
+    val items: List<InvoiceLineItem> = emptyList(),
+    val itemCount: Long = 0L,
+    val totalQuantity: Long = 0L,
+    val subtotal: Double = 0.0,
+    val invoiceDiscountType: String = InvoiceDiscountType.FIXED.name,
+    val invoiceDiscountValue: Double = 0.0,
+    val invoiceDiscountAmount: Double = 0.0,
+    val taxPercent: Double = 0.0,
+    val taxAmount: Double = 0.0,
+    val deliveryCharge: Double = 0.0,
+    val grandTotal: Double = 0.0,
+    val paidAmount: Double = 0.0,
+    val dueAmount: Double = 0.0,
+    val paymentMethod: String = PaymentMethod.CASH.name,
+    val paymentStatus: String = InvoicePaymentStatus.UNPAID.name,
+    val currency: String = "BDT",
+    val notes: String = "",
+    val loyaltyPointsAwarded: Long = 0L,
+    val stockDeducted: Boolean = false,
+    val cancelReason: String = "",
+    val createdBy: String = "",
+    val cancelledBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @ServerTimestamp val cancelledAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Customer(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val name: String = "",
+    val phone: String = "",
+    val email: String = "",
+    val address: String = "",
+    val totalPurchases: Double = 0.0,
+    val outstandingBalance: Double = 0.0,
+    val loyaltyPoints: Long = 0L,
+    val invoiceCount: Long = 0L,
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class Supplier(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val name: String = "",
+    val phone: String = "",
+    val email: String = "",
+    val address: String = "",
+    val company: String = "",
+    val notes: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PurchaseItem(
+    val productId: String = "",
+    val productName: String = "",
+    val sku: String = "",
+    val quantity: Long = 1L,
+    val unitCost: Double = 0.0,
+    val lineTotal: Double = 0.0
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PurchaseRecord(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val supplierId: String = "",
+    val supplierName: String = "",
+    val referenceNo: String = "",
+    val items: List<PurchaseItem> = emptyList(),
+    val totalAmount: Double = 0.0,
+    val currency: String = "BDT",
+    val note: String = "",
+    val createdBy: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class DynamicQrRecord(
+    @DocumentId val id: String = "",
+    val businessId: String = "",
+    val ownerId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val label: String = "",
+    val category: String = "WEBSITE",
+    val targetContent: String = "",
+    val fgHex: String = "#0EA5E9",
+    val sizePx: Long = 640L,
+    val errorCorrection: String = "M",
+    val scanCount: Long = 0L,
+    val active: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 object LabelSizes {

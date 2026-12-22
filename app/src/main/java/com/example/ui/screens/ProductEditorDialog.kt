@@ -114,6 +114,7 @@ fun ProductEditorDialog(
     var mfg by remember { mutableStateOf(initial?.mfgDate ?: "") }
     var exp by remember { mutableStateOf(initial?.expiryDate ?: "") }
     var description by remember { mutableStateOf(initial?.description ?: "") }
+    var variantsText by remember { mutableStateOf(initial?.variants?.joinToString(", ") ?: "") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -436,6 +437,14 @@ fun ProductEditorDialog(
                         // E. Additional Information
                         CollapsibleSection("E. Additional Information", secMoreOpen, { secMoreOpen = !secMoreOpen }) {
                             OutlinedTextField(
+                                value = variantsText,
+                                onValueChange = { variantsText = it },
+                                label = { Text("Variants (comma-separated, optional)") },
+                                placeholder = { Text("e.g. Small, Medium, Large") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedTextField(
                                 value = description,
                                 onValueChange = { description = it },
                                 label = { Text("Description (optional)") },
@@ -519,7 +528,8 @@ fun ProductEditorDialog(
                             unit = unit.trim().ifBlank { "pcs" },
                             batchNumber = batch.trim(),
                             mfgDate = mfg.trim(),
-                            expiryDate = exp.trim()
+                            expiryDate = exp.trim(),
+                            variants = variantsText.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
                         )
                     )
                 }

@@ -3,6 +3,7 @@ package com.example.ui.state
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.BillingEngine
 import com.example.core.LabelPrintItem
 import com.example.core.userFriendlyMessage
 import com.example.data.model.AdminAuthStatus
@@ -10,14 +11,21 @@ import com.example.data.model.AuditLog
 import com.example.data.model.BillingRecord
 import com.example.data.model.Business
 import com.example.data.model.BusinessMember
+import com.example.data.model.BusinessRole
+import com.example.data.model.Customer
+import com.example.data.model.DynamicQrRecord
 import com.example.data.model.InventoryTransaction
+import com.example.data.model.Invoice
 import com.example.data.model.LabelTemplate
 import com.example.data.model.PlatformAdminInvite
 import com.example.data.model.PlatformAdminRecord
 import com.example.data.model.Product
+import com.example.data.model.PurchaseItem
+import com.example.data.model.PurchaseRecord
 import com.example.data.model.StockTxType
 import com.example.data.model.Subscription
 import com.example.data.model.SubscriptionPlan
+import com.example.data.model.Supplier
 import com.example.data.model.UsageCounter
 import com.example.data.model.UserNotification
 import com.example.data.model.UserProfile
@@ -42,9 +50,12 @@ import kotlinx.coroutines.launch
 
 enum class AppDestination {
     DASHBOARD,
+    BILLING,
     PRODUCTS,
     LABEL_STUDIO,
     BARCODE_QR,
+    CUSTOMERS,
+    ANALYTICS,
     HISTORY,
     INVENTORY,
     TEAM,
@@ -92,6 +103,9 @@ class AppViewModel(
 
     private val _busy = MutableStateFlow(false)
     val busy: StateFlow<Boolean> = _busy.asStateFlow()
+
+    private val _submittingInvoice = MutableStateFlow(false)
+    val submittingInvoice: StateFlow<Boolean> = _submittingInvoice.asStateFlow()
 
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
@@ -156,6 +170,45 @@ class AppViewModel(
     val members: StateFlow<List<BusinessMember>> = activeBusiness.flatMapLatest { biz ->
         if (biz == null || biz.id.isBlank()) flowOf(emptyList())
         else safeFlow(repo.observeMembers(biz.id, currentUserId), emptyList(), "Members")
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val currentRole: StateFlow<BusinessRole> = combine(activeBusiness, members) { biz, memList ->
+        when {
+            biz == null -> BusinessRole.VIEWER
+            biz.ownerId == currentUserId -> BusinessRole.OWNER
+            else -> {
+                val matched = memList.firstOrNull {
+                    it.status.equals("ACTIVE", ignoreCase = true) &&
+                        (it.userId == currentUserId || it.email.equals(currentUserEmail, ignoreCase = true))
+                }
+                BusinessRole.fromRaw(matched?.role ?: BusinessRole.VIEWER.name)
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), BusinessRole.OWNER)
+
+    val invoices: StateFlow<List<Invoice>> = activeBusiness.flatMapLatest { biz ->
+        if (biz == null || biz.id.isBlank()) flowOf(emptyList())
+        else safeFlow(repo.ops.observeInvoices(biz.id, currentUserId), emptyList(), "Invoices")
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val customers: StateFlow<List<Customer>> = activeBusiness.flatMapLatest { biz ->
+        if (biz == null || biz.id.isBlank()) flowOf(emptyList())
+        else safeFlow(repo.ops.observeCustomers(biz.id, currentUserId), emptyList(), "Customers")
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val suppliers: StateFlow<List<Supplier>> = activeBusiness.flatMapLatest { biz ->
+        if (biz == null || biz.id.isBlank()) flowOf(emptyList())
+        else safeFlow(repo.ops.observeSuppliers(biz.id, currentUserId), emptyList(), "Suppliers")
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val purchases: StateFlow<List<PurchaseRecord>> = activeBusiness.flatMapLatest { biz ->
+        if (biz == null || biz.id.isBlank()) flowOf(emptyList())
+        else safeFlow(repo.ops.observePurchases(biz.id, currentUserId), emptyList(), "Purchases")
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val dynamicQrs: StateFlow<List<DynamicQrRecord>> = activeBusiness.flatMapLatest { biz ->
+        if (biz == null || biz.id.isBlank()) flowOf(emptyList())
+        else safeFlow(repo.ops.observeDynamicQrs(biz.id, currentUserId), emptyList(), "DynamicQrs")
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val usageCounter: StateFlow<UsageCounter?> = activeBusiness.flatMapLatest { biz ->
@@ -355,7 +408,17 @@ class AppViewModel(
         }
     }
 
+    private fun requireRolePermission(allowed: Boolean, message: String): Boolean {
+        if (!allowed) emitMessage(message)
+        return allowed
+    }
+
     fun updateBusiness(business: Business) {
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canEditBusinessProfile(currentRole.value),
+                "Only the workspace Owner can edit Business Profile settings."
+            )
+        ) return
         viewModelScope.launch {
             _busy.value = true
             repo.updateBusinessSettings(business)
@@ -370,6 +433,11 @@ class AppViewModel(
 
     fun saveProduct(product: Product, onSaved: () -> Unit = {}) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageProducts(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot add or edit products."
+            )
+        ) return
         viewModelScope.launch {
             _busy.value = true
             repo.saveProduct(biz, product)
@@ -384,6 +452,11 @@ class AppViewModel(
 
     fun importProducts(list: List<Product>, skippedCount: Int = 0) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageProducts(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot import products."
+            )
+        ) return
         if (list.isEmpty()) {
             emitMessage(
                 if (skippedCount > 0) "No valid rows imported ($skippedCount skipped due to invalid or duplicate barcodes)."
@@ -405,6 +478,11 @@ class AppViewModel(
 
     fun deleteProduct(productId: String) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageProducts(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot delete products."
+            )
+        ) return
         viewModelScope.launch {
             repo.deleteProduct(biz.id, productId)
                 .onSuccess { emitMessage("Product removed.") }
@@ -414,6 +492,11 @@ class AppViewModel(
 
     fun adjustStock(product: Product, type: StockTxType, quantity: Long, note: String) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageInventory(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot adjust inventory stock."
+            )
+        ) return
         viewModelScope.launch {
             _busy.value = true
             repo.adjustStock(biz, product, type, quantity, note)
@@ -481,6 +564,11 @@ class AppViewModel(
 
     fun inviteStaff(email: String, displayName: String, role: String) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageStaff(currentRole.value),
+                "Only the workspace Owner can invite staff members."
+            )
+        ) return
         viewModelScope.launch {
             _busy.value = true
             repo.inviteStaffMember(biz, email, displayName, role)
@@ -492,6 +580,11 @@ class AppViewModel(
 
     fun updateMemberRole(memberId: String, role: String, status: String) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageStaff(currentRole.value),
+                "Only the workspace Owner can modify staff roles or status."
+            )
+        ) return
         viewModelScope.launch {
             repo.updateMemberRoleOrStatus(biz.id, memberId, role, status)
                 .onSuccess { emitMessage("Member updated.") }
@@ -584,6 +677,225 @@ class AppViewModel(
                     refreshAdminOverview()
                 }
                 .onFailure { emitMessage(it.userFriendlyMessage("Could not cancel invitation.")) }
+        }
+    }
+
+    // ---- Multi-Product Billing & Invoices ----
+    fun saveDraftInvoice(invoice: Invoice, onSaved: (String) -> Unit = {}) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canCreateInvoice(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot create or edit invoices."
+            )
+        ) return
+        if (_submittingInvoice.value) return
+        viewModelScope.launch {
+            _submittingInvoice.value = true
+            repo.ops.saveDraftInvoice(biz, invoice)
+                .onSuccess { id ->
+                    emitMessage("Draft ${invoice.invoiceNumber} saved. Stock unchanged.")
+                    onSaved(id)
+                }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to save draft invoice.")) }
+            _submittingInvoice.value = false
+        }
+    }
+
+    fun completeInvoice(invoice: Invoice, onCompleted: (String) -> Unit = {}) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canCreateInvoice(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot complete sales."
+            )
+        ) return
+        if (_submittingInvoice.value) return // Prevent duplicate submissions
+        viewModelScope.launch {
+            _submittingInvoice.value = true
+            repo.ops.completeInvoiceTransaction(biz, invoice)
+                .onSuccess { id ->
+                    emitMessage("Sale ${invoice.invoiceNumber} completed. Inventory updated.")
+                    onCompleted(id)
+                }
+                .onFailure { emitMessage(it.userFriendlyMessage("Could not complete sale.")) }
+            _submittingInvoice.value = false
+        }
+    }
+
+    fun deleteDraftInvoice(invoiceId: String) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canCancelInvoice(currentRole.value) ||
+                    BillingEngine.RolePermissions.canCreateInvoice(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot delete draft invoices."
+            )
+        ) return
+        viewModelScope.launch {
+            repo.ops.deleteDraftInvoice(biz.id, invoiceId)
+                .onSuccess { emitMessage("Draft invoice deleted.") }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to delete draft.")) }
+        }
+    }
+
+    fun recordInvoicePayment(invoiceId: String, amount: Double, method: String) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canCreateInvoice(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot record payments."
+            )
+        ) return
+        if (_submittingInvoice.value) return
+        viewModelScope.launch {
+            _submittingInvoice.value = true
+            repo.ops.recordInvoicePayment(biz, invoiceId, amount, method)
+                .onSuccess { emitMessage("Payment recorded.") }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to record payment.")) }
+            _submittingInvoice.value = false
+        }
+    }
+
+    fun cancelInvoice(invoice: Invoice, reason: String) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canCancelInvoice(currentRole.value),
+                "Only Owners and Managers can cancel invoices."
+            )
+        ) return
+        if (_submittingInvoice.value) return
+        viewModelScope.launch {
+            _submittingInvoice.value = true
+            repo.ops.cancelInvoiceTransaction(biz, invoice, reason)
+                .onSuccess {
+                    emitMessage(
+                        if (invoice.stockDeducted) "Invoice cancelled and stock restored."
+                        else "Draft invoice cancelled."
+                    )
+                }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to cancel invoice.")) }
+            _submittingInvoice.value = false
+        }
+    }
+
+    // ---- Customers ----
+    fun saveCustomer(customer: Customer, onSaved: () -> Unit = {}) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageCustomers(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot add or edit customers."
+            )
+        ) return
+        viewModelScope.launch {
+            _busy.value = true
+            repo.ops.saveCustomer(biz, customer)
+                .onSuccess {
+                    emitMessage(if (customer.id.isBlank()) "Customer added." else "Customer updated.")
+                    onSaved()
+                }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to save customer.")) }
+            _busy.value = false
+        }
+    }
+
+    fun deleteCustomer(customerId: String) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canCancelInvoice(currentRole.value),
+                "Only Owners and Managers can remove customers."
+            )
+        ) return
+        viewModelScope.launch {
+            repo.ops.deleteCustomer(biz.id, customerId)
+                .onSuccess { emitMessage("Customer removed.") }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to remove customer.")) }
+        }
+    }
+
+    // ---- Suppliers & Purchases ----
+    fun saveSupplier(supplier: Supplier, onSaved: () -> Unit = {}) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageInventory(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot manage suppliers."
+            )
+        ) return
+        viewModelScope.launch {
+            _busy.value = true
+            repo.ops.saveSupplier(biz, supplier)
+                .onSuccess {
+                    emitMessage(if (supplier.id.isBlank()) "Supplier added." else "Supplier updated.")
+                    onSaved()
+                }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to save supplier.")) }
+            _busy.value = false
+        }
+    }
+
+    fun deleteSupplier(supplierId: String) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageInventory(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot remove suppliers."
+            )
+        ) return
+        viewModelScope.launch {
+            repo.ops.deleteSupplier(biz.id, supplierId)
+                .onSuccess { emitMessage("Supplier removed.") }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to remove supplier.")) }
+        }
+    }
+
+    fun recordPurchase(
+        supplierId: String,
+        supplierName: String,
+        referenceNo: String,
+        items: List<PurchaseItem>,
+        note: String,
+        onSaved: () -> Unit = {}
+    ) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageInventory(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot record stock purchases."
+            )
+        ) return
+        viewModelScope.launch {
+            _busy.value = true
+            repo.ops.recordPurchaseTransaction(biz, supplierId, supplierName, referenceNo, items, note)
+                .onSuccess {
+                    emitMessage("Purchase recorded & stock updated.")
+                    onSaved()
+                }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to record purchase.")) }
+            _busy.value = false
+        }
+    }
+
+    // ---- Dynamic QR Codes ----
+    fun saveDynamicQr(record: DynamicQrRecord, onSaved: (String) -> Unit = {}) {
+        val biz = activeBusiness.value ?: return
+        viewModelScope.launch {
+            _busy.value = true
+            repo.ops.saveDynamicQr(biz, record)
+                .onSuccess { id ->
+                    emitMessage(if (record.id.isBlank()) "Dynamic QR created." else "Dynamic QR target updated (printed code stays valid).")
+                    onSaved(id)
+                }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to save dynamic QR.")) }
+            _busy.value = false
+        }
+    }
+
+    fun deleteDynamicQr(qrId: String) {
+        val biz = activeBusiness.value ?: return
+        viewModelScope.launch {
+            repo.ops.deleteDynamicQr(biz.id, qrId)
+                .onSuccess { emitMessage("Dynamic QR removed.") }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to remove dynamic QR.")) }
+        }
+    }
+
+    fun recordDynamicQrScan(businessId: String, qrId: String) {
+        viewModelScope.launch {
+            repo.ops.incrementDynamicQrScan(businessId, qrId)
         }
     }
 }

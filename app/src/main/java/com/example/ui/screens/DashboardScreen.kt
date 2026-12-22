@@ -20,8 +20,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.Inventory2
+import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PictureAsPdf
+import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReceiptLong
 import androidx.compose.material.icons.filled.Shield
@@ -48,6 +51,8 @@ import com.example.core.AppStrings
 import com.example.core.CurrencyFormatter
 import com.example.data.model.BillingRecord
 import com.example.data.model.Business
+import com.example.data.model.Invoice
+import com.example.data.model.InvoiceStatus
 import com.example.data.model.Product
 import com.example.data.model.Subscription
 import com.example.data.model.SubscriptionPlan
@@ -70,6 +75,7 @@ fun DashboardScreen(
     business: Business,
     products: List<Product>,
     billingRecords: List<BillingRecord>,
+    invoices: List<Invoice> = emptyList(),
     usageCounter: UsageCounter?,
     subscription: Subscription?,
     activePlan: SubscriptionPlan?,
@@ -83,6 +89,8 @@ fun DashboardScreen(
     val pdfLimit = activePlan?.monthlyPdfLimit ?: 20L
     val pdfUsed = usageCounter?.pdfExports ?: 0L
     val productLimit = activePlan?.productLimit ?: 50L
+    val completedInvoices = invoices.filter { InvoiceStatus.fromRaw(it.status) == InvoiceStatus.COMPLETED }
+    val totalSales = completedInvoices.sumOf { it.grandTotal }
 
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
@@ -197,9 +205,12 @@ fun DashboardScreen(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MetricKpiCard(
-                        title = strings.billingRecords,
-                        value = billingRecords.size.toString(),
-                        subtitle = CurrencyFormatter.format(billingRecords.sumOf { it.totalAmount }, business.currency),
+                        title = if (completedInvoices.isNotEmpty()) strings.navBilling else strings.billingRecords,
+                        value = if (completedInvoices.isNotEmpty()) completedInvoices.size.toString() else billingRecords.size.toString(),
+                        subtitle = CurrencyFormatter.format(
+                            if (completedInvoices.isNotEmpty()) totalSales else billingRecords.sumOf { it.totalAmount },
+                            business.currency
+                        ),
                         icon = Icons.Default.ReceiptLong,
                         accent = Color(0xFF7C3AED),
                         modifier = Modifier.weight(1f)
@@ -226,8 +237,17 @@ fun DashboardScreen(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                QuickActionPill(strings.newInvoice, Icons.Default.PointOfSale, Sky600) {
+                    onNavigate(AppDestination.BILLING)
+                }
                 QuickActionPill(strings.addProduct, Icons.Default.Add, Sky500) {
                     onNavigate(AppDestination.PRODUCTS)
+                }
+                QuickActionPill(strings.navCustomers, Icons.Default.People, Emerald600) {
+                    onNavigate(AppDestination.CUSTOMERS)
+                }
+                QuickActionPill(strings.navAnalytics, Icons.Default.Analytics, Color(0xFF7C3AED)) {
+                    onNavigate(AppDestination.ANALYTICS)
                 }
                 QuickActionPill(strings.navLabelStudio, Icons.Default.PictureAsPdf, Sky600) {
                     onNavigate(AppDestination.LABEL_STUDIO)

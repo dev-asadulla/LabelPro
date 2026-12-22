@@ -39,6 +39,21 @@ data class AppStrings(
     val signOut: String = "Sign Out",
     val privateWorkspaceBadge: String = "Owner Private",
     val saasWorkspaceBadge: String = "Tenant Workspace",
+    val navBilling: String = "Billing",
+    val navCustomers: String = "Customers",
+    val navAnalytics: String = "Analytics",
+    val navSuppliers: String = "Suppliers",
+    val newInvoice: String = "New Invoice",
+    val completeSale: String = "Complete Sale",
+    val saveDraft: String = "Save Draft",
+    val paidAmount: String = "Paid Amount",
+    val dueAmount: String = "Due Amount",
+    val deliveryCharge: String = "Delivery",
+    val taxVat: String = "VAT / Tax %",
+    val discountLabel: String = "Discount",
+    val subtotalLabel: String = "Subtotal",
+    val grandTotalLabel: String = "Grand Total",
+    val cancelInvoice: String = "Cancel Invoice",
 )
 
 fun stringsFor(language: String): AppStrings = if (language == "bn") {
@@ -81,6 +96,21 @@ fun stringsFor(language: String): AppStrings = if (language == "bn") {
         signOut = "সাইন আউট",
         privateWorkspaceBadge = "মালিকের প্রাইভেট",
         saasWorkspaceBadge = "টেন্যান্ট ওয়ার্কস্পেস",
+        navBilling = "বিলিং",
+        navCustomers = "গ্রাহক",
+        navAnalytics = "বিশ্লেষণ",
+        navSuppliers = "সরবরাহকারী",
+        newInvoice = "নতুন ইনভয়েস",
+        completeSale = "বিক্রয় সম্পন্ন",
+        saveDraft = "ড্রাফট সংরক্ষণ",
+        paidAmount = "পরিশোধিত",
+        dueAmount = "বাকি",
+        deliveryCharge = "ডেলিভারি",
+        taxVat = "ভ্যাট / ট্যাক্স %",
+        discountLabel = "ছাড়",
+        subtotalLabel = "উপমোট",
+        grandTotalLabel = "সর্বমোট",
+        cancelInvoice = "ইনভয়েস বাতিল",
     )
 } else {
     AppStrings()

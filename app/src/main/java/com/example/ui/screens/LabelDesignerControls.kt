@@ -206,12 +206,41 @@ fun LabelMarginControls(
     template: LabelTemplate,
     onChange: (LabelTemplate) -> Unit
 ) {
-    fun fmt(v: Double): String = if (v < 0.0) "" else String.format(java.util.Locale.US, "%.1f", v)
-    fun parse(s: String): Double = if (s.isBlank()) -1.0 else (s.toDoubleOrNull() ?: -1.0).coerceIn(0.0, 20.0)
+    fun fmt(v: Double): String = if (v < 0.0) "" else v.toBigDecimal().stripTrailingZeros().toPlainString()
+    fun sanitizeDecimal(raw: String): String {
+        var dotSeen = false
+        return buildString {
+            for (ch in raw) {
+                if (ch.isDigit()) append(ch)
+                else if (ch == '.' && !dotSeen) {
+                    dotSeen = true
+                    append(ch)
+                }
+            }
+        }.take(5)
+    }
+    fun parseOrNull(s: String): Double? = when {
+        s.isBlank() -> -1.0
+        s.endsWith(".") -> null
+        else -> s.toDoubleOrNull()?.coerceIn(0.0, 20.0)
+    }
+
+    var topText by remember(template.id) { mutableStateOf(fmt(template.marginTopMm)) }
+    var bottomText by remember(template.id) { mutableStateOf(fmt(template.marginBottomMm)) }
+    var leftText by remember(template.id) { mutableStateOf(fmt(template.marginLeftMm)) }
+    var rightText by remember(template.id) { mutableStateOf(fmt(template.marginRightMm)) }
+    var padText by remember(template.id) { mutableStateOf(fmt(template.innerPaddingMm)) }
+    var gapText by remember(template.id) { mutableStateOf(fmt(template.elementGapMm)) }
 
     Row(horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
         Text("Leave blank for smart auto-margins", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         TextButton(onClick = {
+            topText = ""
+            bottomText = ""
+            leftText = ""
+            rightText = ""
+            padText = ""
+            gapText = ""
             onChange(
                 template.copy(
                     marginTopMm = -1.0,
@@ -231,8 +260,12 @@ fun LabelMarginControls(
 
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
-            value = fmt(template.marginTopMm),
-            onValueChange = { onChange(template.copy(marginTopMm = parse(it))) },
+            value = topText,
+            onValueChange = { raw ->
+                val clean = sanitizeDecimal(raw)
+                topText = clean
+                parseOrNull(clean)?.let { onChange(template.copy(marginTopMm = it)) }
+            },
             label = { Text("Top mm") },
             placeholder = { Text("Auto") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -240,8 +273,12 @@ fun LabelMarginControls(
             modifier = Modifier.weight(1f)
         )
         OutlinedTextField(
-            value = fmt(template.marginBottomMm),
-            onValueChange = { onChange(template.copy(marginBottomMm = parse(it))) },
+            value = bottomText,
+            onValueChange = { raw ->
+                val clean = sanitizeDecimal(raw)
+                bottomText = clean
+                parseOrNull(clean)?.let { onChange(template.copy(marginBottomMm = it)) }
+            },
             label = { Text("Bottom mm") },
             placeholder = { Text("Auto") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -251,8 +288,12 @@ fun LabelMarginControls(
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
-            value = fmt(template.marginLeftMm),
-            onValueChange = { onChange(template.copy(marginLeftMm = parse(it))) },
+            value = leftText,
+            onValueChange = { raw ->
+                val clean = sanitizeDecimal(raw)
+                leftText = clean
+                parseOrNull(clean)?.let { onChange(template.copy(marginLeftMm = it)) }
+            },
             label = { Text("Left mm") },
             placeholder = { Text("Auto") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -260,8 +301,12 @@ fun LabelMarginControls(
             modifier = Modifier.weight(1f)
         )
         OutlinedTextField(
-            value = fmt(template.marginRightMm),
-            onValueChange = { onChange(template.copy(marginRightMm = parse(it))) },
+            value = rightText,
+            onValueChange = { raw ->
+                val clean = sanitizeDecimal(raw)
+                rightText = clean
+                parseOrNull(clean)?.let { onChange(template.copy(marginRightMm = it)) }
+            },
             label = { Text("Right mm") },
             placeholder = { Text("Auto") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -271,8 +316,12 @@ fun LabelMarginControls(
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(
-            value = fmt(template.innerPaddingMm),
-            onValueChange = { onChange(template.copy(innerPaddingMm = parse(it))) },
+            value = padText,
+            onValueChange = { raw ->
+                val clean = sanitizeDecimal(raw)
+                padText = clean
+                parseOrNull(clean)?.let { onChange(template.copy(innerPaddingMm = it)) }
+            },
             label = { Text("Padding mm") },
             placeholder = { Text("Auto") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -280,8 +329,12 @@ fun LabelMarginControls(
             modifier = Modifier.weight(1f)
         )
         OutlinedTextField(
-            value = fmt(template.elementGapMm),
-            onValueChange = { onChange(template.copy(elementGapMm = parse(it))) },
+            value = gapText,
+            onValueChange = { raw ->
+                val clean = sanitizeDecimal(raw)
+                gapText = clean
+                parseOrNull(clean)?.let { onChange(template.copy(elementGapMm = it)) }
+            },
             label = { Text("Gap mm") },
             placeholder = { Text("Auto") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -432,6 +485,39 @@ fun LabelFooterControls(
         Switch(
             checked = template.showFooterPhone,
             onCheckedChange = { onChange(template.copy(showFooterPhone = it)) }
+        )
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Show Website in Footer", style = MaterialTheme.typography.bodyMedium)
+        Switch(
+            checked = template.showFooterWebsite,
+            onCheckedChange = { onChange(template.copy(showFooterWebsite = it)) }
+        )
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Show Email in Footer", style = MaterialTheme.typography.bodyMedium)
+        Switch(
+            checked = template.showFooterEmail,
+            onCheckedChange = { onChange(template.copy(showFooterEmail = it)) }
+        )
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Show Address in Footer", style = MaterialTheme.typography.bodyMedium)
+        Switch(
+            checked = template.showFooterAddress,
+            onCheckedChange = { onChange(template.copy(showFooterAddress = it)) }
         )
     }
 }

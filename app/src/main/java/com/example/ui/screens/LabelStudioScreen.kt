@@ -114,29 +114,40 @@ fun LabelStudioScreen(
             )
         )
     }
-    var widthInput by remember(template.widthMm) { mutableStateOf(template.widthMm.toString()) }
-    var heightInput by remember(template.heightMm) { mutableStateOf(template.heightMm.toString()) }
+    var widthInput by remember(business.id) { mutableStateOf(template.widthMm.toString()) }
+    var heightInput by remember(business.id) { mutableStateOf(template.heightMm.toString()) }
     var layoutMode by remember { mutableStateOf(PdfLayoutMode.A4_GRID) }
     var printQty by remember { mutableIntStateOf(6) }
+    var printQtyInput by remember { mutableStateOf("6") }
 
     fun exportOrPrint(isPrint: Boolean) {
+        val safeW = (widthInput.toLongOrNull() ?: template.widthMm).coerceIn(15L, 210L)
+        val safeH = (heightInput.toLongOrNull() ?: template.heightMm).coerceIn(10L, 297L)
+        val safeQty = (printQtyInput.toIntOrNull() ?: printQty).coerceIn(1, 500)
+        val safeTemplate = template.copy(widthMm = safeW, heightMm = safeH)
+        template = safeTemplate
+        widthInput = safeW.toString()
+        heightInput = safeH.toString()
+        printQty = safeQty
+        printQtyInput = safeQty.toString()
+
         val fileName = "labelpro_${selectedProduct.sku}_${System.currentTimeMillis()}.pdf"
         val logoBmp = decodeDataUrlBitmap(business.logoDataUrl)
         val pdfFile = PdfEngine.generateLabelPdf(
             context = context,
             business = business,
-            template = template,
-            items = listOf(LabelPrintItem(selectedProduct, printQty)),
+            template = safeTemplate,
+            items = listOf(LabelPrintItem(selectedProduct, safeQty)),
             layoutMode = layoutMode,
             businessLogo = logoBmp,
             outputName = fileName
         )
         onBatchGenerated(
             selectedProduct,
-            printQty.toLong(),
-            template.name,
-            template.widthMm,
-            template.heightMm,
+            safeQty.toLong(),
+            safeTemplate.name,
+            safeTemplate.widthMm,
+            safeTemplate.heightMm,
             layoutMode.name,
             fileName
         )
@@ -278,7 +289,11 @@ fun LabelStudioScreen(
                             LabelSizes.standardMm.forEach { (w, h) ->
                                 FilterChip(
                                     selected = template.widthMm == w && template.heightMm == h,
-                                    onClick = { template = template.copy(widthMm = w, heightMm = h) },
+                                    onClick = {
+                                        template = template.copy(widthMm = w, heightMm = h)
+                                        widthInput = w.toString()
+                                        heightInput = h.toString()
+                                    },
                                     label = { Text("${w}×${h}mm") }
                                 )
                             }
@@ -286,30 +301,47 @@ fun LabelStudioScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = widthInput,
-                                onValueChange = {
-                                    widthInput = it.filter(Char::isDigit)
-                                    val w = (widthInput.toLongOrNull() ?: 50L).coerceIn(15L, 210L)
-                                    template = template.copy(widthMm = w)
+                                onValueChange = { raw ->
+                                    val digits = raw.filter(Char::isDigit).take(3)
+                                    widthInput = digits
+                                    digits.toLongOrNull()?.let { parsed ->
+                                        if (parsed in 15L..210L) {
+                                            template = template.copy(widthMm = parsed)
+                                        }
+                                    }
                                 },
                                 label = { Text("Width mm") },
+                                placeholder = { Text("15–210") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
                                 value = heightInput,
-                                onValueChange = {
-                                    heightInput = it.filter(Char::isDigit)
-                                    val h = (heightInput.toLongOrNull() ?: 30L).coerceIn(10L, 297L)
-                                    template = template.copy(heightMm = h)
+                                onValueChange = { raw ->
+                                    val digits = raw.filter(Char::isDigit).take(3)
+                                    heightInput = digits
+                                    digits.toLongOrNull()?.let { parsed ->
+                                        if (parsed in 10L..297L) {
+                                            template = template.copy(heightMm = parsed)
+                                        }
+                                    }
                                 },
                                 label = { Text("Height mm") },
+                                placeholder = { Text("10–297") },
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
-                                value = printQty.toString(),
-                                onValueChange = { printQty = (it.filter(Char::isDigit).toIntOrNull() ?: 1).coerceIn(1, 500) },
+                                value = printQtyInput,
+                                onValueChange = { raw ->
+                                    val digits = raw.filter(Char::isDigit).take(3)
+                                    printQtyInput = digits
+                                    digits.toIntOrNull()?.let { parsed ->
+                                        printQty = parsed.coerceIn(1, 500)
+                                    }
+                                },
                                 label = { Text("Copies") },
+                                placeholder = { Text("1–500") },
                                 singleLine = true,
                                 modifier = Modifier.weight(0.8f)
                             )

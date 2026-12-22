@@ -4,6 +4,8 @@
 - **Firestore Database ID**: `ai-studio-android-labelpro-f47e6646-0df8-4bf4-ad64-4b35c9018c70`
 - **Cloud Functions Region**: `asia-southeast1`
 
+- **Intended First Super Admin Email**: `ag.developer.co@gmail.com`
+
 ---
 
 ## 1. Firebase Console Setup
@@ -11,7 +13,7 @@
 2. Upgrade the project to the **Blaze (Pay-as-you-go)** plan (required to deploy Cloud Functions v2).
 3. Under **Build -> Authentication -> Sign-in method**, confirm **Google** is enabled (already provisioned for this Android app). *(Optional: enable Email/Password only if you also add an email/password sign-in flow.)*
 4. Under **Build -> Firestore Database**, confirm database **`ai-studio-android-labelpro-f47e6646-0df8-4bf4-ad64-4b35c9018c70`** is active.
-5. Sign in to LabelPro Business normally using your personal business email (`hstujunior@gmail.com`) via Google Sign-In so your verified Firebase Authentication account exists.
+5. Sign in to LabelPro Business normally using **`ag.developer.co@gmail.com`** via Google Sign-In so your verified Firebase Authentication account exists.
 
 ## 2. Configure Firebase Admin SDK Securely
 Never commit a service account key JSON file into the repository or bundle it in the Android app.
@@ -55,13 +57,13 @@ First dry-run to confirm your account exists and has `emailVerified: true`:
 
 ```bash
 cd functions
-npm run bootstrap:super-admin -- --email=hstujunior@gmail.com --dry-run
+npm run bootstrap:super-admin -- --email=ag.developer.co@gmail.com --dry-run
 ```
 
 Then run for real:
 
 ```bash
-npm run bootstrap:super-admin -- --email=hstujunior@gmail.com
+npm run bootstrap:super-admin -- --email=ag.developer.co@gmail.com
 ```
 
 This script:

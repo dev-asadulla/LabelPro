@@ -44,6 +44,10 @@ class LabelProRepository(
         )
     )
 
+    val ops: BusinessOperationsRepository by lazy {
+        BusinessOperationsRepository(db, auth)
+    }
+
     companion object {
         fun currentPeriodKey(): String =
             SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
@@ -310,6 +314,13 @@ class LabelProRepository(
                 "city" to business.city.trim().ifBlank { "Dhaka" }.take(80),
                 "category" to business.category.trim().ifBlank { "Retail & Commerce" }.take(80),
                 "website" to business.website.trim().take(240),
+                "whatsapp" to business.whatsapp.trim().take(40),
+                "facebookUrl" to business.facebookUrl.trim().take(240),
+                "instagramUrl" to business.instagramUrl.trim().take(240),
+                "youtubeUrl" to business.youtubeUrl.trim().take(240),
+                "tiktokUrl" to business.tiktokUrl.trim().take(240),
+                "mapsUrl" to business.mapsUrl.trim().take(400),
+                "description" to business.description.trim().take(600),
                 "taxId" to business.taxId.trim().take(80),
                 "logoDataUrl" to business.logoDataUrl.take(180000),
                 "currency" to business.currency.ifBlank { "BDT" },
@@ -394,6 +405,13 @@ class LabelProRepository(
                     "city" to business.city.trim().take(80),
                     "category" to business.category.trim().take(80),
                     "website" to business.website.trim().take(240),
+                    "whatsapp" to business.whatsapp.trim().take(40),
+                    "facebookUrl" to business.facebookUrl.trim().take(240),
+                    "instagramUrl" to business.instagramUrl.trim().take(240),
+                    "youtubeUrl" to business.youtubeUrl.trim().take(240),
+                    "tiktokUrl" to business.tiktokUrl.trim().take(240),
+                    "mapsUrl" to business.mapsUrl.trim().take(400),
+                    "description" to business.description.trim().take(600),
                     "taxId" to business.taxId.trim().take(80),
                     "logoDataUrl" to business.logoDataUrl.take(180000),
                     "currency" to business.currency,
@@ -444,6 +462,7 @@ class LabelProRepository(
                 "batchNumber" to product.batchNumber.trim().take(64),
                 "mfgDate" to product.mfgDate.trim().take(32),
                 "expiryDate" to product.expiryDate.trim().take(32),
+                "variants" to product.variants.map { it.trim().take(40) }.filter { it.isNotBlank() }.take(40),
                 "memberUids" to business.memberUids.ifEmpty { listOf(business.ownerId) },
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -492,40 +511,46 @@ class LabelProRepository(
         return try {
             val uid = requireUserId()
             require(quantity >= 0L) { "Quantity must be non-negative." }
-            val previous = product.stock
-            val newStock = when (type) {
-                StockTxType.STOCK_IN -> previous + quantity
-                StockTxType.STOCK_OUT -> (previous - quantity).coerceAtLeast(0L)
-                StockTxType.ADJUSTMENT -> quantity
-            }
-            val delta = newStock - previous
-            val batch = db.batch()
-            batch.update(
-                prodRef,
-                mapOf(
-                    "stock" to newStock,
-                    "updatedAt" to FieldValue.serverTimestamp()
+            val resultStock = db.runTransaction { tx ->
+                val snap = tx.get(prodRef)
+                if (!snap.exists()) error("Product not found in inventory.")
+                val previous = snap.getLong("stock") ?: 0L
+                val newStock = when (type) {
+                    StockTxType.STOCK_IN, StockTxType.PURCHASE, StockTxType.SALE_RETURN -> previous + quantity
+                    StockTxType.STOCK_OUT, StockTxType.SALE -> {
+                        if (previous < quantity) error("Insufficient stock: available $previous ${product.unit}.")
+                        previous - quantity
+                    }
+                    StockTxType.ADJUSTMENT -> quantity
+                }
+                val delta = newStock - previous
+                tx.update(
+                    prodRef,
+                    mapOf(
+                        "stock" to newStock,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.set(
-                txRef,
-                mapOf(
-                    "businessId" to business.id,
-                    "ownerId" to business.ownerId,
-                    "memberUids" to business.memberUids.ifEmpty { listOf(business.ownerId) },
-                    "productId" to product.id,
-                    "productName" to product.name.take(160),
-                    "type" to type.name,
-                    "quantityDelta" to delta,
-                    "previousStock" to previous,
-                    "newStock" to newStock,
-                    "note" to note.trim().take(240),
-                    "createdBy" to uid,
-                    "createdAt" to FieldValue.serverTimestamp()
+                tx.set(
+                    txRef,
+                    mapOf(
+                        "businessId" to business.id,
+                        "ownerId" to business.ownerId,
+                        "memberUids" to business.memberUids.ifEmpty { listOf(business.ownerId) },
+                        "productId" to product.id,
+                        "productName" to product.name.take(160),
+                        "type" to type.name,
+                        "quantityDelta" to delta,
+                        "previousStock" to previous,
+                        "newStock" to newStock,
+                        "note" to note.trim().take(240),
+                        "createdBy" to uid,
+                        "createdAt" to FieldValue.serverTimestamp()
+                    )
                 )
-            )
-            batch.commit().await()
-            Result.success(newStock)
+                newStock
+            }.await()
+            Result.success(resultStock)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -558,6 +583,9 @@ class LabelProRepository(
                 "showMfgDate" to template.showMfgDate,
                 "showExpiryDate" to template.showExpiryDate,
                 "showFooterPhone" to template.showFooterPhone,
+                "showFooterWebsite" to template.showFooterWebsite,
+                "showFooterEmail" to template.showFooterEmail,
+                "showFooterAddress" to template.showFooterAddress,
                 "customText" to template.customText.trim().take(120),
                 "footerAlign" to template.footerAlign.ifBlank { "CENTER" },
                 "codeMode" to template.effectiveCodeMode().name,
