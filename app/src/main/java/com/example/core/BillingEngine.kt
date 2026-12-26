@@ -210,6 +210,27 @@ object BillingEngine {
 
         fun canManageStaff(role: BusinessRole): Boolean =
             role == BusinessRole.OWNER
+
+        fun canManageTemplates(role: BusinessRole): Boolean =
+            role in setOf(BusinessRole.OWNER, BusinessRole.MANAGER, BusinessRole.INVENTORY_STAFF, BusinessRole.STAFF)
+
+        fun canRecordLabelBatch(role: BusinessRole): Boolean =
+            role in setOf(
+                BusinessRole.OWNER,
+                BusinessRole.MANAGER,
+                BusinessRole.CASHIER,
+                BusinessRole.INVENTORY_STAFF,
+                BusinessRole.STAFF
+            )
+
+        fun canManageDynamicQr(role: BusinessRole): Boolean =
+            role in setOf(BusinessRole.OWNER, BusinessRole.MANAGER, BusinessRole.INVENTORY_STAFF, BusinessRole.STAFF)
+
+        fun canDeleteDynamicQr(role: BusinessRole): Boolean =
+            role in setOf(BusinessRole.OWNER, BusinessRole.MANAGER)
+
+        fun canDeleteDraftInvoice(role: BusinessRole): Boolean =
+            role in setOf(BusinessRole.OWNER, BusinessRole.MANAGER)
     }
 
     fun buildInvoiceFromCart(

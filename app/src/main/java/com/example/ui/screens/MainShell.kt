@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Warehouse
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -46,6 +47,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
@@ -85,6 +87,8 @@ fun MainShell(
     val submittingInvoice by viewModel.submittingInvoice.collectAsStateWithLifecycle()
     val isPlatformAdmin by viewModel.isPlatformAdmin.collectAsStateWithLifecycle()
     val currentRole by viewModel.currentRole.collectAsStateWithLifecycle()
+    val isAccountSuspended by viewModel.isAccountSuspended.collectAsStateWithLifecycle()
+    val isBusinessSuspended by viewModel.isBusinessSuspended.collectAsStateWithLifecycle()
 
     val products by viewModel.products.collectAsStateWithLifecycle()
     val templates by viewModel.templates.collectAsStateWithLifecycle()
@@ -128,6 +132,14 @@ fun MainShell(
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             CircularProgressIndicator()
         }
+        return
+    }
+
+    if (isAccountSuspended && !isPlatformAdmin) {
+        SuspendedAccountScreen(
+            email = viewModel.currentUserEmail,
+            onSignOut = onSignOut
+        )
         return
     }
 
@@ -244,7 +256,34 @@ fun MainShell(
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    if (isBusinessSuspended && destination != AppDestination.SUPER_ADMIN) {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = MaterialTheme.shapes.medium
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Default.Shield,
+                                    contentDescription = "Workspace suspended",
+                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Text(
+                                    "Workspace suspended (read-only). Changes are blocked until restored by an administrator.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when (destination) {
                         AppDestination.DASHBOARD -> DashboardScreen(
                             business = business,
@@ -343,7 +382,8 @@ fun MainShell(
                             staffLimit = activePlan?.staffLimit ?: 1L,
                             currentRole = currentRole,
                             onInvite = viewModel::inviteStaff,
-                            onUpdateRole = viewModel::updateMemberRole
+                            onUpdateRole = viewModel::updateMemberRole,
+                            onSyncLegacyRoles = viewModel::syncLegacyMemberRoles
                         )
                         AppDestination.SUBSCRIPTION -> SubscriptionScreen(
                             business = business,
@@ -390,6 +430,7 @@ fun MainShell(
                             onRevokeAdmin = viewModel::adminRevokeSuperAdmin,
                             onCancelInvite = viewModel::adminCancelAdminInvite
                         )
+                    }
                     }
                 }
             }
@@ -467,5 +508,53 @@ private fun MoreRow(label: String, icon: ImageVector, onClick: () -> Unit) {
         Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
         Spacer(Modifier.width(14.dp))
         Text(label, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+@Composable
+private fun SuspendedAccountScreen(
+    email: String,
+    onSignOut: () -> Unit
+) {
+    Scaffold { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.errorContainer
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        Icons.Default.Shield,
+                        contentDescription = "Account suspended",
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Text(
+                        "Account Suspended",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Text(
+                        "Access for $email has been suspended. Tenant data and workspace creation are disabled until a platform administrator restores your account.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                    Button(onClick = onSignOut) {
+                        Text("Sign Out")
+                    }
+                }
+            }
+        }
     }
 }

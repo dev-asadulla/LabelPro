@@ -172,19 +172,37 @@ class AppViewModel(
         else safeFlow(repo.observeMembers(biz.id, currentUserId), emptyList(), "Members")
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    val isAccountSuspended: StateFlow<Boolean> = userProfile
+        .combine(flowOf(Unit)) { profile, _ ->
+            profile?.accountStatus.equals("SUSPENDED", ignoreCase = true)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
+    val isBusinessSuspended: StateFlow<Boolean> = activeBusiness
+        .combine(flowOf(Unit)) { biz, _ ->
+            biz?.status.equals("SUSPENDED", ignoreCase = true)
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
+
     val currentRole: StateFlow<BusinessRole> = combine(activeBusiness, members) { biz, memList ->
         when {
             biz == null -> BusinessRole.VIEWER
             biz.ownerId == currentUserId -> BusinessRole.OWNER
+            currentUserId !in biz.memberUids -> BusinessRole.VIEWER
             else -> {
-                val matched = memList.firstOrNull {
-                    it.status.equals("ACTIVE", ignoreCase = true) &&
-                        (it.userId == currentUserId || it.email.equals(currentUserEmail, ignoreCase = true))
+                val mappedRole = biz.memberRoles[currentUserId]
+                if (!mappedRole.isNullOrBlank()) {
+                    BusinessRole.fromRaw(mappedRole)
+                } else {
+                    val matched = memList.firstOrNull {
+                        it.status.equals("ACTIVE", ignoreCase = true) &&
+                            it.userId.isNotBlank() &&
+                            it.userId == currentUserId
+                    }
+                    if (matched != null) BusinessRole.fromRaw(matched.role)
+                    else BusinessRole.VIEWER
                 }
-                BusinessRole.fromRaw(matched?.role ?: BusinessRole.VIEWER.name)
             }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), BusinessRole.OWNER)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), BusinessRole.VIEWER)
 
     val invoices: StateFlow<List<Invoice>> = activeBusiness.flatMapLatest { biz ->
         if (biz == null || biz.id.isBlank()) flowOf(emptyList())
@@ -393,6 +411,10 @@ class AppViewModel(
     }
 
     fun createBusiness(business: Business, onCreated: () -> Unit = {}) {
+        if (isAccountSuspended.value) {
+            emitMessage("Your account is suspended. Contact support to restore access.")
+            return
+        }
         viewModelScope.launch {
             _busy.value = true
             repo.createBusinessWorkspace(business)
@@ -409,6 +431,14 @@ class AppViewModel(
     }
 
     private fun requireRolePermission(allowed: Boolean, message: String): Boolean {
+        if (isAccountSuspended.value) {
+            emitMessage("Your account is suspended. Operations are disabled.")
+            return false
+        }
+        if (isBusinessSuspended.value) {
+            emitMessage("This workspace is suspended (read-only). Contact support to restore access.")
+            return false
+        }
         if (!allowed) emitMessage(message)
         return allowed
     }
@@ -508,6 +538,11 @@ class AppViewModel(
 
     fun saveTemplate(template: LabelTemplate) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageTemplates(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot create or edit label templates."
+            )
+        ) return
         viewModelScope.launch {
             _busy.value = true
             repo.saveLabelTemplate(biz, template)
@@ -527,6 +562,11 @@ class AppViewModel(
         pdfFileName: String
     ) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canRecordLabelBatch(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot log label billing batches."
+            )
+        ) return
         viewModelScope.launch {
             repo.recordBillingBatch(biz, product, quantity, templateName, widthMm, heightMm, layoutMode, pdfFileName)
                 .onFailure { emitMessage(it.userFriendlyMessage("Could not log billing record.")) }
@@ -540,6 +580,11 @@ class AppViewModel(
         pdfFileName: String
     ) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canRecordLabelBatch(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot log bulk label batches."
+            )
+        ) return
         viewModelScope.launch {
             repo.recordBulkBillingBatch(biz, items, template, layoutMode, pdfFileName)
                 .onFailure { emitMessage(it.userFriendlyMessage("Could not save bulk batch record.")) }
@@ -557,6 +602,11 @@ class AppViewModel(
 
     fun trackCodeGeneration(barcodeDelta: Long = 0L, qrDelta: Long = 0L) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canRecordLabelBatch(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot update generation usage counters."
+            )
+        ) return
         viewModelScope.launch {
             repo.incrementUsage(biz, barcodeDelta = barcodeDelta, qrDelta = qrDelta)
         }
@@ -578,7 +628,7 @@ class AppViewModel(
         }
     }
 
-    fun updateMemberRole(memberId: String, role: String, status: String) {
+    fun updateMemberRole(member: BusinessMember, role: String, status: String) {
         val biz = activeBusiness.value ?: return
         if (!requireRolePermission(
                 BillingEngine.RolePermissions.canManageStaff(currentRole.value),
@@ -586,9 +636,37 @@ class AppViewModel(
             )
         ) return
         viewModelScope.launch {
-            repo.updateMemberRoleOrStatus(biz.id, memberId, role, status)
-                .onSuccess { emitMessage("Member updated.") }
+            repo.updateMemberRoleOrStatus(biz, member, role, status)
+                .onSuccess {
+                    val msg = if (status.equals("REVOKED", ignoreCase = true)) {
+                        "Access revoked for ${member.displayName}."
+                    } else {
+                        "Member updated."
+                    }
+                    emitMessage(msg)
+                }
                 .onFailure { emitMessage(it.userFriendlyMessage("Failed to update member.")) }
+        }
+    }
+
+    fun syncLegacyMemberRoles() {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageStaff(currentRole.value),
+                "Only the workspace Owner can sync staff roles."
+            )
+        ) return
+        viewModelScope.launch {
+            _busy.value = true
+            repo.syncLegacyMemberRoles(biz, members.value)
+                .onSuccess { count ->
+                    emitMessage(
+                        if (count > 0) "Synced $count staff role(s) to server security policy."
+                        else "All active staff roles are already synced."
+                    )
+                }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to sync staff roles.")) }
+            _busy.value = false
         }
     }
 
@@ -724,9 +802,8 @@ class AppViewModel(
     fun deleteDraftInvoice(invoiceId: String) {
         val biz = activeBusiness.value ?: return
         if (!requireRolePermission(
-                BillingEngine.RolePermissions.canCancelInvoice(currentRole.value) ||
-                    BillingEngine.RolePermissions.canCreateInvoice(currentRole.value),
-                "Your role (${currentRole.value.displayName}) cannot delete draft invoices."
+                BillingEngine.RolePermissions.canDeleteDraftInvoice(currentRole.value),
+                "Only Owners and Managers can delete draft invoices."
             )
         ) return
         viewModelScope.launch {
@@ -872,6 +949,11 @@ class AppViewModel(
     // ---- Dynamic QR Codes ----
     fun saveDynamicQr(record: DynamicQrRecord, onSaved: (String) -> Unit = {}) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageDynamicQr(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot create or edit dynamic QR codes."
+            )
+        ) return
         viewModelScope.launch {
             _busy.value = true
             repo.ops.saveDynamicQr(biz, record)
@@ -886,6 +968,11 @@ class AppViewModel(
 
     fun deleteDynamicQr(qrId: String) {
         val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canDeleteDynamicQr(currentRole.value),
+                "Only Owners and Managers can delete dynamic QR codes."
+            )
+        ) return
         viewModelScope.launch {
             repo.ops.deleteDynamicQr(biz.id, qrId)
                 .onSuccess { emitMessage("Dynamic QR removed.") }
@@ -894,6 +981,9 @@ class AppViewModel(
     }
 
     fun recordDynamicQrScan(businessId: String, qrId: String) {
+        val biz = activeBusiness.value
+        if (isAccountSuspended.value || biz?.status.equals("SUSPENDED", ignoreCase = true)) return
+        if (!BillingEngine.RolePermissions.canRecordLabelBatch(currentRole.value)) return
         viewModelScope.launch {
             repo.ops.incrementDynamicQrScan(businessId, qrId)
         }

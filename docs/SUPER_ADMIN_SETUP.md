@@ -1,7 +1,7 @@
 # Permanent Super Admin Bootstrap & Cloud Functions Setup Guide
 
-- **Firebase Project ID**: `gen-lang-client-0310291350`
-- **Firestore Database ID**: `ai-studio-android-labelpro-f47e6646-0df8-4bf4-ad64-4b35c9018c70`
+- **Firebase Project ID**: `labelpro-business`
+- **Firestore Database ID**: `(default)` (Standard, `asia-south1`)
 - **Cloud Functions Region**: `asia-southeast1`
 
 - **Intended First Super Admin Email**: `ag.developer.co@gmail.com`
@@ -9,10 +9,10 @@
 ---
 
 ## 1. Firebase Console Setup
-1. Open the [Firebase Console](https://console.firebase.google.com/) and select project **`gen-lang-client-0310291350`**.
-2. Upgrade the project to the **Blaze (Pay-as-you-go)** plan (required to deploy Cloud Functions v2).
+1. Open the [Firebase Console](https://console.firebase.google.com/) and select project **`labelpro-business`**.
+2. *(Optional for Cloud Functions only)* Upgrade the project to the **Blaze (Pay-as-you-go)** plan only if you choose to deploy Cloud Functions v2 (current app features run on Spark Free).
 3. Under **Build -> Authentication -> Sign-in method**, confirm **Google** is enabled (already provisioned for this Android app). *(Optional: enable Email/Password only if you also add an email/password sign-in flow.)*
-4. Under **Build -> Firestore Database**, confirm database **`ai-studio-android-labelpro-f47e6646-0df8-4bf4-ad64-4b35c9018c70`** is active.
+4. Under **Build -> Firestore Database**, confirm database **`(default)`** (`asia-south1`) is active.
 5. Sign in to LabelPro Business normally using **`ag.developer.co@gmail.com`** via Google Sign-In so your verified Firebase Authentication account exists.
 
 ## 2. Configure Firebase Admin SDK Securely
@@ -22,7 +22,7 @@ From a trusted local machine or CI/CD environment:
 ```bash
 # Option A (recommended): Google Cloud Application Default Credentials
 gcloud auth application-default login
-gcloud config set project gen-lang-client-0310291350
+gcloud config set project labelpro-business
 
 # Option B: Dedicated service account key stored outside the repo
 # (IAM roles: Firebase Authentication Admin + Cloud Datastore User)
@@ -33,7 +33,7 @@ export GOOGLE_APPLICATION_CREDENTIALS="/secure/path/outside/repo/service-account
 ```bash
 npm install -g firebase-tools
 firebase login
-firebase use gen-lang-client-0310291350
+firebase use labelpro-business
 
 cd functions
 npm install

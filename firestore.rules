@@ -54,6 +54,153 @@ service cloud.firestore {
       );
     }
 
+    function isActiveAccount() {
+      let userPath = /databases/$(database)/documents/users/$(request.auth.uid);
+      return isSignedIn() && (!exists(userPath) || get(userPath).data.accountStatus == 'ACTIVE');
+    }
+
+    function getBizData(bizId) {
+      return get(/databases/$(database)/documents/businesses/$(bizId)).data;
+    }
+
+    function isBusinessActive(bizId) {
+      return getBizData(bizId).status == 'ACTIVE';
+    }
+
+    function isBusinessMember(bizId) {
+      let bizPath = /databases/$(database)/documents/businesses/$(bizId);
+      return isActiveAccount() && exists(bizPath) && isTenantMember(get(bizPath).data);
+    }
+
+    function isActiveBusinessMember(bizId) {
+      return isBusinessMember(bizId) && isBusinessActive(bizId);
+    }
+
+    function roleOf(d) {
+      return d.ownerId == request.auth.uid
+        ? 'OWNER'
+        : (('memberRoles' in d && d.memberRoles is map && request.auth.uid in d.memberRoles &&
+            d.memberRoles[request.auth.uid] in ['MANAGER', 'CASHIER', 'INVENTORY_STAFF', 'STAFF', 'VIEWER'])
+           ? d.memberRoles[request.auth.uid]
+           : 'VIEWER');
+    }
+
+    function memberRole(bizId) {
+      return roleOf(getBizData(bizId));
+    }
+
+    function hasAnyRole(bizId, roles) {
+      let bizPath = /databases/$(database)/documents/businesses/$(bizId);
+      return isActiveAccount() &&
+             exists(bizPath) &&
+             isTenantMember(get(bizPath).data) &&
+             get(bizPath).data.status == 'ACTIVE' &&
+             (roleOf(get(bizPath).data) in roles);
+    }
+
+    function canUpdateProduct(bizId) {
+      let role = memberRole(bizId);
+      let changed = incoming().diff(existing()).affectedKeys();
+      return isActiveBusinessMember(bizId) &&
+             isTenantMember(existing()) &&
+             incoming().businessId == existing().businessId &&
+             incoming().ownerId == existing().ownerId &&
+             incoming().createdAt == existing().createdAt &&
+             canModifyMemberList() &&
+             (
+               (
+                 role in ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF'] &&
+                 changed.hasOnly([
+                   'name', 'sku', 'productCode', 'category', 'brand', 'description', 'imageDataUrl', 'barcode',
+                   'barcodeFormat', 'isAutoBarcode', 'qrPayload', 'purchasePrice', 'sellingPrice', 'discountPercent',
+                   'stock', 'lowStockThreshold', 'unit', 'batchNumber', 'mfgDate', 'expiryDate', 'variants', 'memberUids', 'updatedAt'
+                 ])
+               ) ||
+               (
+                 // Narrow checkout stock-deduction carve-out for Cashier invoice completion
+                 role == 'CASHIER' &&
+                 changed.hasOnly(['stock', 'updatedAt']) &&
+                 incoming().stock <= existing().stock
+               )
+             ) &&
+             isValidProduct(incoming(), bizId);
+    }
+
+    function canCreateInventoryTx(bizId) {
+      let role = memberRole(bizId);
+      return isActiveBusinessMember(bizId) &&
+             request.auth.uid in incoming().memberUids &&
+             incoming().ownerId in incoming().memberUids &&
+             incoming().createdBy == request.auth.uid &&
+             incoming().ownerId == getBizData(bizId).ownerId &&
+             (
+               role in ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF'] ||
+               (role == 'CASHIER' && incoming().type == 'SALE' && incoming().quantityDelta <= 0)
+             ) &&
+             isValidInventoryTx(incoming(), bizId);
+    }
+
+    function canUpdateInvoice(bizId) {
+      let role = memberRole(bizId);
+      let changed = incoming().diff(existing()).affectedKeys();
+      return isActiveBusinessMember(bizId) &&
+             isTenantMember(existing()) &&
+             incoming().businessId == existing().businessId &&
+             incoming().ownerId == existing().ownerId &&
+             incoming().createdAt == existing().createdAt &&
+             canModifyMemberList() &&
+             existing().status != 'CANCELLED' &&
+             (
+               // Drafts can be edited or completed by sales roles; cancelling requires Owner/Manager
+               (
+                 existing().status == 'DRAFT' &&
+                 (
+                   (incoming().status != 'CANCELLED' && role in ['OWNER', 'MANAGER', 'CASHIER', 'STAFF']) ||
+                   (incoming().status == 'CANCELLED' && role in ['OWNER', 'MANAGER'])
+                 )
+               ) ||
+               // Completed invoices can only update payment fields (cannot mutate items/totals/stockDeducted)
+               (
+                 existing().status == 'COMPLETED' &&
+                 incoming().status == 'COMPLETED' &&
+                 role in ['OWNER', 'MANAGER', 'CASHIER', 'STAFF'] &&
+                 changed.hasOnly(['paidAmount', 'dueAmount', 'paymentMethod', 'paymentStatus', 'updatedAt'])
+               ) ||
+               // Completed invoices can only be cancelled by Owner or Manager with cancel metadata
+               (
+                 existing().status == 'COMPLETED' &&
+                 incoming().status == 'CANCELLED' &&
+                 role in ['OWNER', 'MANAGER'] &&
+                 changed.hasOnly(['status', 'cancelReason', 'cancelledBy', 'cancelledAt', 'updatedAt'])
+               )
+             ) &&
+             isValidInvoice(incoming(), bizId);
+    }
+
+    function canUpdateDynamicQr(bizId) {
+      let role = memberRole(bizId);
+      let changed = incoming().diff(existing()).affectedKeys();
+      return isActiveBusinessMember(bizId) &&
+             isTenantMember(existing()) &&
+             incoming().businessId == existing().businessId &&
+             incoming().ownerId == existing().ownerId &&
+             incoming().createdAt == existing().createdAt &&
+             canModifyMemberList() &&
+             (!('scanCount' in existing()) || !('scanCount' in incoming()) || incoming().scanCount >= existing().scanCount) &&
+             (
+               role in ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF'] ||
+               (role == 'CASHIER' && changed.hasOnly(['scanCount', 'updatedAt']))
+             ) &&
+             isValidDynamicQr(incoming(), bizId);
+    }
+
+    function canModifyMemberList() {
+      return incoming().ownerId in incoming().memberUids &&
+             (existing().ownerId == request.auth.uid ||
+              isPlatformAdmin() ||
+              incoming().memberUids == existing().memberUids);
+    }
+
     function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
     }
@@ -106,6 +253,7 @@ service cloud.firestore {
              data.planId in ['FREE', 'PRO', 'BUSINESS', 'ENTERPRISE'] &&
              isMemberListValid(data.memberUids) &&
              data.ownerId in data.memberUids &&
+             (!('memberRoles' in data) || (data.memberRoles is map && data.memberRoles.size() <= 50)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -323,6 +471,7 @@ service cloud.firestore {
              data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
              data.category is string && data.category.size() >= 1 && data.category.size() <= 40 &&
              data.targetContent is string && data.targetContent.size() >= 1 && data.targetContent.size() <= 1000 &&
+             (!(data.category in ['WEBSITE', 'FACEBOOK', 'INSTAGRAM', 'YOUTUBE', 'TIKTOK']) || data.targetContent.matches('(?i)^https?://.*')) &&
              isOptionalString(data, 'fgHex', 16) &&
              (!('sizePx' in data) || (data.sizePx is int && data.sizePx >= 128 && data.sizePx <= 2048)) &&
              (!('errorCorrection' in data) || data.errorCorrection in ['L', 'M', 'Q', 'H']) &&
@@ -421,7 +570,8 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        (
                          isPlatformAdmin() ||
-                         (request.auth.uid == userId &&
+                         (isActiveAccount() &&
+                          request.auth.uid == userId &&
                           incoming().accountStatus == existing().accountStatus &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoUrl', 'preferredLanguage', 'activeBusinessId', 'email', 'updatedAt']))
                        );
@@ -431,6 +581,7 @@ service cloud.firestore {
       match /notifications/{notificationId} {
         allow get, list: if isSignedIn() && request.auth.uid == userId;
         allow update: if isSignedIn() &&
+                         isActiveAccount() &&
                          request.auth.uid == userId &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
                          incoming().read is bool;
@@ -439,16 +590,17 @@ service cloud.firestore {
     }
 
     match /businesses/{businessId} {
-      allow get: if isSignedIn() && isValidId(businessId) && (isTenantMember(existing()) || isPlatformAdmin());
-      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+      allow get: if isSignedIn() && isValidId(businessId) && ((isActiveAccount() && isTenantMember(existing())) || isPlatformAdmin());
+      allow list: if isSignedIn() && ((isActiveAccount() && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
       allow create: if isSignedIn() && isValidId(businessId) &&
+                       isActiveAccount() &&
                        incoming().ownerId == request.auth.uid &&
                        request.auth.uid in incoming().memberUids &&
                        incoming().status == 'ACTIVE' &&
                        incoming().planId == 'FREE' &&
                        (!('privateOwnerWorkspace' in incoming()) || incoming().privateOwnerWorkspace == false || isPlatformAdmin()) &&
                        incoming().keys().hasAll(['ownerId', 'name', 'ownerName', 'email', 'currency', 'language', 'status', 'planId', 'memberUids', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['ownerId', 'name', 'ownerName', 'email', 'phone', 'address', 'country', 'city', 'category', 'website', 'whatsapp', 'facebookUrl', 'instagramUrl', 'youtubeUrl', 'tiktokUrl', 'mapsUrl', 'description', 'taxId', 'logoDataUrl', 'currency', 'language', 'defaultLabelWidthMm', 'defaultLabelHeightMm', 'defaultTemplate', 'showBusinessInfoOnLabels', 'privateOwnerWorkspace', 'status', 'planId', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['ownerId', 'name', 'ownerName', 'email', 'phone', 'address', 'country', 'city', 'category', 'website', 'whatsapp', 'facebookUrl', 'instagramUrl', 'youtubeUrl', 'tiktokUrl', 'mapsUrl', 'description', 'taxId', 'logoDataUrl', 'currency', 'language', 'defaultLabelWidthMm', 'defaultLabelHeightMm', 'defaultTemplate', 'showBusinessInfoOnLabels', 'privateOwnerWorkspace', 'status', 'planId', 'memberUids', 'memberRoles', 'createdAt', 'updatedAt']) &&
                        isValidBusiness(incoming());
       allow update: if isSignedIn() && isValidId(businessId) &&
                        isValidBusiness(incoming()) &&
@@ -456,7 +608,9 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        (
                          isPlatformAdmin() ||
-                         (existing().ownerId == request.auth.uid &&
+                         (isActiveAccount() &&
+                          existing().status == 'ACTIVE' &&
+                          existing().ownerId == request.auth.uid &&
                           incoming().status == existing().status &&
                           incoming().planId == existing().planId &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
@@ -464,20 +618,22 @@ service cloud.firestore {
                             'category', 'website', 'whatsapp', 'facebookUrl', 'instagramUrl',
                             'youtubeUrl', 'tiktokUrl', 'mapsUrl', 'description', 'taxId', 'logoDataUrl',
                             'currency', 'language', 'defaultLabelWidthMm', 'defaultLabelHeightMm',
-                            'defaultTemplate', 'showBusinessInfoOnLabels', 'privateOwnerWorkspace',
-                            'memberUids', 'updatedAt'
+                            'defaultTemplate', 'showBusinessInfoOnLabels',
+                            'memberUids', 'memberRoles', 'updatedAt'
                           ]))
                        );
       allow delete: if isPlatformAdmin() && isValidId(businessId);
 
-      // Members subcollection
+      // Members subcollection (display roster; access & roles enforced via parent businesses/{businessId})
       match /members/{memberId} {
-        allow get: if isSignedIn() && isValidId(memberId) && (isTenantMember(existing()) || isPlatformAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow get: if isSignedIn() && isValidId(memberId) && ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+        allow list: if isSignedIn() && ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
         allow create: if isSignedIn() && isValidId(memberId) &&
+                         isActiveBusinessMember(businessId) &&
                          isValidMember(incoming(), businessId) &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId &&
+                         incoming().ownerId == getBizData(businessId).ownerId &&
                          incoming().ownerId == request.auth.uid &&
+                         incoming().ownerId in incoming().memberUids &&
                          incoming().keys().hasAll(['businessId', 'ownerId', 'memberUids', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['businessId', 'ownerId', 'memberUids', 'userId', 'email', 'displayName', 'role', 'status', 'createdAt', 'updatedAt']);
         allow update: if isSignedIn() && isValidId(memberId) &&
@@ -485,90 +641,93 @@ service cloud.firestore {
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
-                         (existing().ownerId == request.auth.uid || isPlatformAdmin()) &&
+                         incoming().ownerId in incoming().memberUids &&
+                         ((isActiveBusinessMember(businessId) && existing().ownerId == request.auth.uid) || isPlatformAdmin()) &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'status', 'memberUids', 'userId', 'updatedAt']);
-        allow delete: if isSignedIn() && isValidId(memberId) && (existing().ownerId == request.auth.uid || isPlatformAdmin());
+        allow delete: if isSignedIn() && isValidId(memberId) && ((isActiveBusinessMember(businessId) && existing().ownerId == request.auth.uid) || isPlatformAdmin());
       }
 
       // Products subcollection
       match /products/{productId} {
-        allow get: if isSignedIn() && isValidId(productId) && (isTenantMember(existing()) || isPlatformAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow get: if isSignedIn() && isValidId(productId) && ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+        allow list: if isSignedIn() && ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
         allow create: if isSignedIn() && isValidId(productId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidProduct(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId &&
+                         incoming().ownerId in incoming().memberUids &&
+                         incoming().ownerId == getBizData(businessId).ownerId &&
                          incoming().keys().hasAll(['businessId', 'ownerId', 'memberUids', 'name', 'sku', 'barcode', 'barcodeFormat', 'purchasePrice', 'sellingPrice', 'discountPercent', 'stock', 'lowStockThreshold', 'unit', 'createdAt', 'updatedAt']) &&
                          incoming().keys().hasOnly(['businessId', 'ownerId', 'memberUids', 'name', 'sku', 'productCode', 'category', 'brand', 'description', 'imageDataUrl', 'barcode', 'barcodeFormat', 'isAutoBarcode', 'qrPayload', 'purchasePrice', 'sellingPrice', 'discountPercent', 'stock', 'lowStockThreshold', 'unit', 'batchNumber', 'mfgDate', 'expiryDate', 'variants', 'createdAt', 'updatedAt']);
-        allow update: if isSignedIn() && isValidId(productId) &&
-                         isValidProduct(incoming(), businessId) &&
-                         incoming().businessId == existing().businessId &&
-                         incoming().ownerId == existing().ownerId &&
-                         incoming().createdAt == existing().createdAt &&
-                         isTenantMember(existing()) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'name', 'sku', 'productCode', 'category', 'brand', 'description', 'imageDataUrl', 'barcode',
-                           'barcodeFormat', 'isAutoBarcode', 'qrPayload', 'purchasePrice', 'sellingPrice', 'discountPercent',
-                           'stock', 'lowStockThreshold', 'unit', 'batchNumber', 'mfgDate', 'expiryDate', 'variants', 'memberUids', 'updatedAt'
-                         ]);
-        allow delete: if isSignedIn() && isValidId(productId) && isTenantMember(existing());
+        allow update: if isSignedIn() && isValidId(productId) && canUpdateProduct(businessId);
+        allow delete: if isSignedIn() && isValidId(productId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
+                         isTenantMember(existing());
       }
 
       // Label Templates subcollection
       match /templates/{templateId} {
-        allow get: if isSignedIn() && isValidId(templateId) && (isTenantMember(existing()) || isPlatformAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow get: if isSignedIn() && isValidId(templateId) && ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+        allow list: if isSignedIn() && ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
         allow create: if isSignedIn() && isValidId(templateId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidTemplate(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId in incoming().memberUids &&
+                         incoming().ownerId == getBizData(businessId).ownerId;
         allow update: if isSignedIn() && isValidId(templateId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidTemplate(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         isTenantMember(existing()) &&
+                         canModifyMemberList();
+        allow delete: if isSignedIn() && isValidId(templateId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isTenantMember(existing());
-        allow delete: if isSignedIn() && isValidId(templateId) && isTenantMember(existing());
       }
 
       // Billing Records (immutable historical pricing)
       match /billingRecords/{recordId} {
-        allow get: if isSignedIn() && isValidId(recordId) && (isTenantMember(existing()) || isPlatformAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow get: if isSignedIn() && isValidId(recordId) && ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+        allow list: if isSignedIn() && ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
         allow create: if isSignedIn() && isValidId(recordId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidBillingRecord(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
+                         incoming().ownerId in incoming().memberUids &&
                          incoming().createdBy == request.auth.uid &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId == getBizData(businessId).ownerId;
         allow update: if false; // Immutable historical financial/label batch record
         allow delete: if isPlatformAdmin() && isValidId(recordId);
       }
 
       // Inventory Transactions (append-only audit ledger)
       match /inventoryTransactions/{txId} {
-        allow get: if isSignedIn() && isValidId(txId) && (isTenantMember(existing()) || isPlatformAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
-        allow create: if isSignedIn() && isValidId(txId) &&
-                         isValidInventoryTx(incoming(), businessId) &&
-                         request.auth.uid in incoming().memberUids &&
-                         incoming().createdBy == request.auth.uid &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+        allow get: if isSignedIn() && isValidId(txId) && ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+        allow list: if isSignedIn() && ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
+        allow create: if isSignedIn() && isValidId(txId) && canCreateInventoryTx(businessId);
         allow update, delete: if false;
       }
 
       // Usage Counters
       match /usageCounters/{periodId} {
-        allow get: if isSignedIn() && isValidId(periodId) && (isTenantMember(existing()) || isPlatformAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow get: if isSignedIn() && isValidId(periodId) && ((isBusinessMember(businessId) && (resource == null || isTenantMember(existing()))) || isPlatformAdmin());
+        allow list: if isSignedIn() && ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
         allow create: if isSignedIn() && isValidId(periodId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidUsageCounter(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId in incoming().memberUids &&
+                         incoming().ownerId == getBizData(businessId).ownerId;
         allow update: if isSignedIn() && isValidId(periodId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidUsageCounter(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
                          isTenantMember(existing()) &&
+                         canModifyMemberList() &&
                          incoming().labelsGenerated >= existing().labelsGenerated &&
                          incoming().pdfExports >= existing().pdfExports &&
                          incoming().barcodesGenerated >= existing().barcodesGenerated &&
@@ -576,122 +735,123 @@ service cloud.firestore {
         allow delete: if isPlatformAdmin() && isValidId(periodId);
       }
 
-      // Multi-product Sales Invoices (strict tenant isolation + controlled status transitions)
+      // Multi-product Sales Invoices (strict tenant isolation + RBAC + controlled status transitions)
       match /invoices/{invoiceId} {
-        allow get: if isSignedIn() && isValidId(invoiceId) && (isTenantMember(existing()) || isPlatformAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow get: if isSignedIn() && isValidId(invoiceId) && ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+        allow list: if isSignedIn() && ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
         allow create: if isSignedIn() && isValidId(invoiceId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'STAFF']) &&
                          isValidInvoice(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
+                         incoming().ownerId in incoming().memberUids &&
                          incoming().createdBy == request.auth.uid &&
                          incoming().status in ['DRAFT', 'COMPLETED'] &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
-        allow update: if isSignedIn() && isValidId(invoiceId) &&
-                         isValidInvoice(incoming(), businessId) &&
-                         incoming().businessId == existing().businessId &&
-                         incoming().ownerId == existing().ownerId &&
-                         incoming().createdAt == existing().createdAt &&
+                         incoming().ownerId == getBizData(businessId).ownerId;
+        allow update: if isSignedIn() && isValidId(invoiceId) && canUpdateInvoice(businessId);
+        allow delete: if isSignedIn() && isValidId(invoiceId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER']) &&
                          isTenantMember(existing()) &&
-                         existing().status != 'CANCELLED' &&
-                         (
-                           // Drafts can be edited, completed, or cancelled
-                           existing().status == 'DRAFT' ||
-                           // Completed invoices can only update payment fields (cannot mutate items/totals/stockDeducted)
-                           (
-                             existing().status == 'COMPLETED' &&
-                             incoming().status == 'COMPLETED' &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['paidAmount', 'dueAmount', 'paymentMethod', 'paymentStatus', 'updatedAt'])
-                           ) ||
-                           // Completed invoices can only transition to CANCELLED with cancel metadata
-                           (
-                             existing().status == 'COMPLETED' &&
-                             incoming().status == 'CANCELLED' &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cancelReason', 'cancelledBy', 'cancelledAt', 'updatedAt'])
-                           )
-                         );
-        allow delete: if isSignedIn() && isValidId(invoiceId) && isTenantMember(existing()) && existing().status == 'DRAFT';
+                         existing().status == 'DRAFT';
       }
 
       // Customers subcollection (tenant-isolated CRM)
       match /customers/{customerId} {
-        allow get: if isSignedIn() && isValidId(customerId) && (isTenantMember(existing()) || isPlatformAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow get: if isSignedIn() && isValidId(customerId) && ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+        allow list: if isSignedIn() && ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
         allow create: if isSignedIn() && isValidId(customerId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'STAFF']) &&
                          isValidCustomer(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId in incoming().memberUids &&
+                         incoming().ownerId == getBizData(businessId).ownerId;
         allow update: if isSignedIn() && isValidId(customerId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'STAFF']) &&
                          isValidCustomer(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         isTenantMember(existing()) &&
+                         canModifyMemberList();
+        allow delete: if isSignedIn() && isValidId(customerId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER']) &&
                          isTenantMember(existing());
-        allow delete: if isSignedIn() && isValidId(customerId) && isTenantMember(existing());
       }
 
       // Suppliers subcollection
       match /suppliers/{supplierId} {
-        allow get: if isSignedIn() && isValidId(supplierId) && (isTenantMember(existing()) || isPlatformAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow get: if isSignedIn() && isValidId(supplierId) && ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+        allow list: if isSignedIn() && ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
         allow create: if isSignedIn() && isValidId(supplierId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidSupplier(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId in incoming().memberUids &&
+                         incoming().ownerId == getBizData(businessId).ownerId;
         allow update: if isSignedIn() && isValidId(supplierId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidSupplier(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
+                         isTenantMember(existing()) &&
+                         canModifyMemberList();
+        allow delete: if isSignedIn() && isValidId(supplierId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isTenantMember(existing());
-        allow delete: if isSignedIn() && isValidId(supplierId) && isTenantMember(existing());
       }
 
       // Purchase Records (append-only supply ledger)
       match /purchases/{purchaseId} {
-        allow get: if isSignedIn() && isValidId(purchaseId) && (isTenantMember(existing()) || isPlatformAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow get: if isSignedIn() && isValidId(purchaseId) && ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+        allow list: if isSignedIn() && ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
         allow create: if isSignedIn() && isValidId(purchaseId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidPurchase(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
+                         incoming().ownerId in incoming().memberUids &&
                          incoming().createdBy == request.auth.uid &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId == getBizData(businessId).ownerId;
         allow update, delete: if false;
       }
 
       // Dynamic QR Records (updatable destination without changing QR ID)
       match /dynamicQrs/{qrId} {
-        allow get: if isSignedIn() && isValidId(qrId) && (isTenantMember(existing()) || isPlatformAdmin());
-        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+        allow get: if isSignedIn() && isValidId(qrId) && ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+        allow list: if isSignedIn() && ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
         allow create: if isSignedIn() && isValidId(qrId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidDynamicQr(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
-        allow update: if isSignedIn() && isValidId(qrId) &&
-                         isValidDynamicQr(incoming(), businessId) &&
-                         incoming().businessId == existing().businessId &&
-                         incoming().ownerId == existing().ownerId &&
-                         incoming().createdAt == existing().createdAt &&
+                         incoming().ownerId in incoming().memberUids &&
+                         incoming().ownerId == getBizData(businessId).ownerId;
+        allow update: if isSignedIn() && isValidId(qrId) && canUpdateDynamicQr(businessId);
+        allow delete: if isSignedIn() && isValidId(qrId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER']) &&
                          isTenantMember(existing());
-        allow delete: if isSignedIn() && isValidId(qrId) && isTenantMember(existing());
       }
     }
 
-    // 5. Platform Subscription Plans (Public read to signed-in users, Super Admin write only)
+    // 5. Platform Subscription Plans (Public read to active signed-in users, Super Admin write only)
     match /subscriptionPlans/{planId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if isSignedIn() && (isActiveAccount() || isPlatformAdmin());
       allow create, update: if isPlatformAdmin() && isValidId(planId) && isValidPlan(incoming());
       allow delete: if isPlatformAdmin() && isValidId(planId);
     }
 
-    // 6. Business Subscriptions (Prevents customer self-upgrades!)
+    // 6. Business Subscriptions (Prevents customer self-upgrades and squatting!)
     match /subscriptions/{businessId} {
-      allow get: if isSignedIn() && isValidId(businessId) && (isTenantMember(existing()) || isPlatformAdmin());
-      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids || isPlatformAdmin());
+      allow get: if isSignedIn() && isValidId(businessId) && ((isBusinessMember(businessId) && (resource == null || isTenantMember(existing()))) || isPlatformAdmin());
+      allow list: if isSignedIn() && ((isActiveAccount() && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
       allow create: if isSignedIn() && isValidId(businessId) &&
                        isValidSubscription(incoming(), businessId) &&
                        (
                          isPlatformAdmin() ||
-                         (incoming().ownerId == request.auth.uid &&
+                         (isActiveAccount() &&
+                          exists(/databases/$(database)/documents/businesses/$(businessId)) &&
+                          getBizData(businessId).status == 'ACTIVE' &&
+                          getBizData(businessId).ownerId == request.auth.uid &&
+                          incoming().ownerId == request.auth.uid &&
+                          incoming().ownerId in incoming().memberUids &&
                           incoming().planId == 'FREE' &&
                           incoming().status in ['TRIAL', 'ACTIVE'])
                        );
@@ -705,6 +865,7 @@ service cloud.firestore {
     match /auditLogs/{logId} {
       allow get, list: if isPlatformAdmin();
       allow create: if isSignedIn() && isValidId(logId) &&
+                       isActiveAccount() &&
                        isValidAuditLog(incoming()) &&
                        incoming().actorUid == request.auth.uid &&
                        !incoming().action.matches('^(ADMIN_|SUPER_ADMIN_).*');

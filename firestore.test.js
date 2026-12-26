@@ -222,6 +222,9 @@ test("Customers cannot self-upgrade subscriptions; claim + active record Super A
   await seedPlatformAdmin("spoof_uid", ADMIN_EMAIL);
 
   await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").set(validBusinessPayload(ALICE_UID))
+  );
+  await assertSucceeds(
     aliceDb.collection("subscriptions").doc("biz_alice").set({
       businessId: "biz_alice",
       ownerId: ALICE_UID,
@@ -695,4 +698,1216 @@ test("Non-owner tenant member cannot edit business settings, manage staff, or es
   );
 });
 
+test("Cross-tenant subcollection injection and subscription squatting are blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = pastDate(3000);
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").set(validBusinessPayload(ALICE_UID))
+  );
+
+  // Bob puts his own UID in memberUids and matches Alice's ownerId, targeting Alice's workspace
+  await assertFails(
+    bobDb
+      .collection("businesses")
+      .doc("biz_alice")
+      .collection("products")
+      .doc("injected_prod")
+      .set(validProductPayload("biz_alice", ALICE_UID, { memberUids: [ALICE_UID, BOB_UID] }))
+  );
+  await assertFails(
+    bobDb
+      .collection("businesses")
+      .doc("biz_alice")
+      .collection("invoices")
+      .doc("injected_inv")
+      .set({
+        businessId: "biz_alice",
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID, BOB_UID],
+        invoiceNumber: "INV-ATTACK-0001",
+        status: "DRAFT",
+        customerName: "Attacker",
+        items: [],
+        itemCount: 0,
+        totalQuantity: 0,
+        subtotal: 0,
+        invoiceDiscountType: "FIXED",
+        invoiceDiscountValue: 0,
+        invoiceDiscountAmount: 0,
+        taxPercent: 0,
+        taxAmount: 0,
+        deliveryCharge: 0,
+        grandTotal: 0,
+        paidAmount: 0,
+        dueAmount: 0,
+        paymentMethod: "CASH",
+        paymentStatus: "UNPAID",
+        currency: "BDT",
+        createdBy: BOB_UID,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+
+  // Bob cannot squat subscriptions for a non-existent business or Alice's business
+  await assertFails(
+    bobDb.collection("subscriptions").doc("biz_unowned").set({
+      businessId: "biz_unowned",
+      ownerId: BOB_UID,
+      memberUids: [BOB_UID],
+      planId: "FREE",
+      status: "TRIAL",
+      billingCycle: "MONTHLY",
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("subscriptions").doc("biz_alice").set({
+      businessId: "biz_alice",
+      ownerId: BOB_UID,
+      memberUids: [BOB_UID],
+      planId: "FREE",
+      status: "TRIAL",
+      billingCycle: "MONTHLY",
+      updatedAt: ts,
+    })
+  );
+});
+
+test("Owner cannot escalate privateOwnerWorkspace on update; non-owner cannot mutate memberUids; revoked member loses access", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true, superAdmin: true })
+    .firestore();
+  await seedPlatformAdmin(ADMIN_UID, ADMIN_EMAIL);
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").set(
+      validBusinessPayload(ALICE_UID, {
+        memberUids: [ALICE_UID, BOB_UID],
+        memberRoles: { [BOB_UID]: "INVENTORY_STAFF" },
+      })
+    )
+  );
+  // Owner cannot flip privateOwnerWorkspace on update
+  await assertFails(
+    aliceDb.collection("businesses").doc("biz_alice").update({
+      privateOwnerWorkspace: true,
+      updatedAt: pastDate(1000),
+    })
+  );
+  // Super Admin can update privateOwnerWorkspace
+  await assertSucceeds(
+    adminDb.collection("businesses").doc("biz_alice").update({
+      privateOwnerWorkspace: true,
+      updatedAt: pastDate(900),
+    })
+  );
+
+  const prodRef = aliceDb.collection("businesses").doc("biz_alice").collection("products").doc("prod_shared");
+  await assertSucceeds(
+    prodRef.set(validProductPayload("biz_alice", ALICE_UID, { memberUids: [ALICE_UID, BOB_UID] }))
+  );
+
+  // Non-owner member CAN update product fields without changing memberUids
+  await assertSucceeds(
+    bobDb.collection("businesses").doc("biz_alice").collection("products").doc("prod_shared").update({
+      stock: 35,
+      updatedAt: pastDate(800),
+    })
+  );
+  // Non-owner member CANNOT modify memberUids (remove owner or add outsider)
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_alice").collection("products").doc("prod_shared").update({
+      memberUids: [BOB_UID],
+      updatedAt: pastDate(700),
+    })
+  );
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_alice").collection("products").doc("prod_shared").update({
+      memberUids: [ALICE_UID, BOB_UID, "eve_outsider"],
+      updatedAt: pastDate(700),
+    })
+  );
+
+  // Alice removes Bob from businesses/biz_alice.memberUids (product still has stale BOB_UID)
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").update({
+      memberUids: [ALICE_UID],
+      updatedAt: pastDate(600),
+    })
+  );
+  // Bob immediately loses get, list, update, and delete access to the existing product
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_alice").collection("products").doc("prod_shared").get()
+  );
+  await assertFails(
+    bobDb
+      .collection("businesses")
+      .doc("biz_alice")
+      .collection("products")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_alice").collection("products").doc("prod_shared").update({
+      stock: 1,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("businesses").doc("biz_alice").collection("products").doc("prod_shared").delete()
+  );
+});
+
+test("Dynamic QR enforces http(s) URL scheme for URL categories and monotonic scanCount", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = pastDate(3000);
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").set(validBusinessPayload(ALICE_UID))
+  );
+  const qrCol = aliceDb.collection("businesses").doc("biz_alice").collection("dynamicQrs");
+
+  // javascript: URL rejected for WEBSITE category
+  await assertFails(
+    qrCol.doc("qr_xss").set({
+      businessId: "biz_alice",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      label: "Bad Link",
+      category: "WEBSITE",
+      targetContent: "javascript:alert(1)",
+      scanCount: 0,
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Valid https URL accepted; scanCount increment allowed; decrement blocked
+  await assertSucceeds(
+    qrCol.doc("qr_ok").set({
+      businessId: "biz_alice",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID],
+      label: "Good Link",
+      category: "WEBSITE",
+      targetContent: "https://labelpro.example",
+      scanCount: 5,
+      active: true,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+  await assertSucceeds(
+    qrCol.doc("qr_ok").update({ scanCount: 6, updatedAt: pastDate(1000) })
+  );
+  await assertFails(
+    qrCol.doc("qr_ok").update({ scanCount: 2, updatedAt: pastDate(500) })
+  );
+  await assertFails(
+    qrCol.doc("qr_ok").update({ targetContent: "javascript:alert(2)", updatedAt: pastDate(400) })
+  );
+});
+
+test("Business members can get missing usageCounters and subscriptions; unrelated and unauthenticated users cannot", async () => {
+  const MEMBER_UID = "member_active_3";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true, superAdmin: true })
+    .firestore();
+  await seedPlatformAdmin(ADMIN_UID, ADMIN_EMAIL);
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").set(
+      validBusinessPayload(ALICE_UID, { memberUids: [ALICE_UID, MEMBER_UID] })
+    )
+  );
+
+  // Neither usageCounters/2026-12 nor subscriptions/biz_alice exists yet
+  const usagePath = (db) =>
+    db.collection("businesses").doc("biz_alice").collection("usageCounters").doc("2026-12").get();
+  const subPath = (db) => db.collection("subscriptions").doc("biz_alice").get();
+
+  // Legitimate business members (owner + active member) and Super Admin can get missing docs
+  await assertSucceeds(usagePath(aliceDb));
+  await assertSucceeds(usagePath(memberDb));
+  await assertSucceeds(usagePath(adminDb));
+  await assertSucceeds(subPath(aliceDb));
+  await assertSucceeds(subPath(memberDb));
+  await assertSucceeds(subPath(adminDb));
+
+  // Unrelated signed-in user and unauthenticated user CANNOT get missing docs
+  await assertFails(usagePath(bobDb));
+  await assertFails(usagePath(anonDb));
+  await assertFails(subPath(bobDb));
+  await assertFails(subPath(anonDb));
+
+  // Non-existent parent business stays denied for ordinary users
+  await assertFails(bobDb.collection("subscriptions").doc("biz_nonexistent").get());
+  await assertFails(aliceDb.collection("subscriptions").doc("biz_nonexistent").get());
+  await assertFails(
+    aliceDb.collection("businesses").doc("biz_nonexistent").collection("usageCounters").doc("2026-12").get()
+  );
+
+  // Unfiltered list rules remain strict
+  await assertFails(
+    aliceDb.collection("businesses").doc("biz_alice").collection("usageCounters").get()
+  );
+  await assertFails(aliceDb.collection("subscriptions").get());
+});
+
+test("Existing usageCounters and subscriptions remain protected by tenant-membership and parent-membership checks", async () => {
+  const MEMBER_UID = "member_active_3";
+  const STALE_UID = "member_stale_4";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const memberDb = testEnv.authenticatedContext(MEMBER_UID).firestore();
+  const staleDb = testEnv.authenticatedContext(STALE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true, superAdmin: true })
+    .firestore();
+  await seedPlatformAdmin(ADMIN_UID, ADMIN_EMAIL);
+
+  const ts = pastDate(3000);
+  // Parent business includes ALICE_UID and MEMBER_UID, NOT STALE_UID or BOB_UID
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").set(
+      validBusinessPayload(ALICE_UID, { memberUids: [ALICE_UID, MEMBER_UID] })
+    )
+  );
+
+  // Existing docs only list ALICE_UID and STALE_UID (MEMBER_UID intentionally omitted to verify doc-level check)
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore();
+    await db
+      .collection("businesses")
+      .doc("biz_alice")
+      .collection("usageCounters")
+      .doc("2026-12")
+      .set({
+        businessId: "biz_alice",
+        ownerId: ALICE_UID,
+        memberUids: [ALICE_UID, STALE_UID],
+        periodKey: "2026-12",
+        labelsGenerated: 10,
+        pdfExports: 2,
+        barcodesGenerated: 5,
+        qrGenerated: 1,
+        updatedAt: ts,
+      });
+    await db.collection("subscriptions").doc("biz_alice").set({
+      businessId: "biz_alice",
+      ownerId: ALICE_UID,
+      memberUids: [ALICE_UID, STALE_UID],
+      planId: "FREE",
+      status: "TRIAL",
+      billingCycle: "MONTHLY",
+      updatedAt: ts,
+    });
+  });
+
+  const getUsage = (db) =>
+    db.collection("businesses").doc("biz_alice").collection("usageCounters").doc("2026-12").get();
+  const getSub = (db) => db.collection("subscriptions").doc("biz_alice").get();
+
+  // Owner and Super Admin can read existing docs
+  await assertSucceeds(getUsage(aliceDb));
+  await assertSucceeds(getUsage(adminDb));
+  await assertSucceeds(getSub(aliceDb));
+  await assertSucceeds(getSub(adminDb));
+
+  // Unrelated user & unauthenticated user CANNOT read existing docs
+  await assertFails(getUsage(bobDb));
+  await assertFails(getUsage(anonDb));
+  await assertFails(getSub(bobDb));
+  await assertFails(getSub(anonDb));
+
+  // Member in parent business but NOT in existing doc's memberUids is DENIED (doc-level check intact)
+  await assertFails(getUsage(memberDb));
+  await assertFails(getSub(memberDb));
+
+  // Stale UID in existing doc's memberUids but NOT in parent business is DENIED (parent check intact)
+  await assertFails(getUsage(staleDb));
+  await assertFails(getSub(staleDb));
+
+  // Owner can still increment/create monthly usage flow without error
+  await assertSucceeds(
+    aliceDb
+      .collection("businesses")
+      .doc("biz_alice")
+      .collection("usageCounters")
+      .doc("2026-12")
+      .update({ labelsGenerated: 11, updatedAt: pastDate(1000) })
+  );
+});
+
+// Helper builders for role, suspension, and revocation regression tests
+function validUserPayload(uid, overrides = {}) {
+  const ts = pastDate(10000);
+  return {
+    userId: uid,
+    email: `${uid}@example.com`,
+    displayName: uid,
+    preferredLanguage: "en",
+    accountStatus: "ACTIVE",
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validTemplatePayload(bizId, ownerId, memberUids, overrides = {}) {
+  const ts = pastDate(8000);
+  return {
+    businessId: bizId,
+    ownerId,
+    memberUids,
+    name: "Standard Label",
+    widthMm: 50,
+    heightMm: 30,
+    stylePreset: "CLEAN",
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validBillingPayload(bizId, ownerId, memberUids, createdBy, overrides = {}) {
+  return {
+    businessId: bizId,
+    ownerId,
+    memberUids,
+    productId: "prod_1",
+    productName: "Organic Green Tea",
+    historicalPrice: 185,
+    quantity: 5,
+    totalAmount: 925,
+    currency: "BDT",
+    templateName: "Standard Label",
+    widthMm: 50,
+    heightMm: 30,
+    createdBy,
+    createdAt: pastDate(4000),
+    ...overrides,
+  };
+}
+
+function validInventoryTxPayload(bizId, ownerId, memberUids, createdBy, overrides = {}) {
+  return {
+    businessId: bizId,
+    ownerId,
+    memberUids,
+    productId: "prod_1",
+    productName: "Organic Green Tea",
+    type: "STOCK_IN",
+    quantityDelta: 5,
+    previousStock: 40,
+    newStock: 45,
+    createdBy,
+    createdAt: pastDate(4000),
+    ...overrides,
+  };
+}
+
+function validUsagePayload(bizId, ownerId, memberUids, overrides = {}) {
+  return {
+    businessId: bizId,
+    ownerId,
+    memberUids,
+    periodKey: "2026-12",
+    labelsGenerated: 1,
+    pdfExports: 0,
+    barcodesGenerated: 1,
+    qrGenerated: 0,
+    updatedAt: pastDate(4000),
+    ...overrides,
+  };
+}
+
+function validInvoicePayload(bizId, ownerId, memberUids, createdBy, overrides = {}) {
+  const ts = pastDate(4000);
+  return {
+    businessId: bizId,
+    ownerId,
+    memberUids,
+    invoiceNumber: "INV-202612-0001",
+    status: "DRAFT",
+    customerName: "Walk-in",
+    items: [
+      {
+        productId: "prod_1",
+        productName: "Organic Green Tea",
+        sku: "TEA-001",
+        quantity: 2,
+        unitPrice: 185,
+        lineDiscountAmount: 0,
+        lineTotal: 370,
+      },
+    ],
+    itemCount: 1,
+    totalQuantity: 2,
+    subtotal: 370,
+    invoiceDiscountType: "FIXED",
+    invoiceDiscountValue: 0,
+    invoiceDiscountAmount: 0,
+    taxPercent: 0,
+    taxAmount: 0,
+    deliveryCharge: 0,
+    grandTotal: 370,
+    paidAmount: 0,
+    dueAmount: 370,
+    paymentMethod: "CASH",
+    paymentStatus: "UNPAID",
+    currency: "BDT",
+    stockDeducted: false,
+    createdBy,
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validCustomerPayload(bizId, ownerId, memberUids, overrides = {}) {
+  const ts = pastDate(4000);
+  return {
+    businessId: bizId,
+    ownerId,
+    memberUids,
+    name: "Walk-in VIP",
+    phone: "01711111111",
+    totalPurchases: 0,
+    outstandingBalance: 0,
+    loyaltyPoints: 0,
+    invoiceCount: 0,
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validSupplierPayload(bizId, ownerId, memberUids, overrides = {}) {
+  const ts = pastDate(4000);
+  return {
+    businessId: bizId,
+    ownerId,
+    memberUids,
+    name: "Sylhet Tea Co",
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+function validPurchasePayload(bizId, ownerId, memberUids, createdBy, overrides = {}) {
+  return {
+    businessId: bizId,
+    ownerId,
+    memberUids,
+    supplierId: "sup_1",
+    supplierName: "Sylhet Tea Co",
+    referenceNo: "PO-101",
+    items: [{ productId: "prod_1", productName: "Tea", sku: "TEA-001", quantity: 10, unitCost: 100, lineTotal: 1000 }],
+    totalAmount: 1000,
+    currency: "BDT",
+    createdBy,
+    createdAt: pastDate(4000),
+    ...overrides,
+  };
+}
+
+function validQrPayload(bizId, ownerId, memberUids, overrides = {}) {
+  const ts = pastDate(4000);
+  return {
+    businessId: bizId,
+    ownerId,
+    memberUids,
+    label: "Storefront",
+    category: "WEBSITE",
+    targetContent: "https://shop.example",
+    scanCount: 1,
+    active: true,
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+async function seedRoleWorkspace() {
+  const members = {
+    OWNER: "role_owner",
+    MANAGER: "role_manager",
+    CASHIER: "role_cashier",
+    INVENTORY_STAFF: "role_inventory",
+    STAFF: "role_staff",
+    VIEWER: "role_viewer",
+  };
+  const allUids = Object.values(members);
+  const memberRoles = {
+    [members.MANAGER]: "MANAGER",
+    [members.CASHIER]: "CASHIER",
+    [members.INVENTORY_STAFF]: "INVENTORY_STAFF",
+    [members.STAFF]: "STAFF",
+    [members.VIEWER]: "VIEWER",
+  };
+  const bizId = "biz_rbac";
+  const ts = pastDate(8000);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("businesses").doc(bizId).set(
+      validBusinessPayload(members.OWNER, { memberUids: allUids, memberRoles })
+    );
+    const biz = db.collection("businesses").doc(bizId);
+    await biz.collection("products").doc("prod_1").set(
+      validProductPayload(bizId, members.OWNER, { memberUids: allUids })
+    );
+    await biz.collection("templates").doc("tpl_1").set(
+      validTemplatePayload(bizId, members.OWNER, allUids)
+    );
+    await biz.collection("usageCounters").doc("2026-12").set(
+      validUsagePayload(bizId, members.OWNER, allUids)
+    );
+    await biz.collection("invoices").doc("inv_draft").set(
+      validInvoicePayload(bizId, members.OWNER, allUids, members.OWNER, { status: "DRAFT" })
+    );
+    await biz.collection("invoices").doc("inv_draft_del").set(
+      validInvoicePayload(bizId, members.OWNER, allUids, members.OWNER, { status: "DRAFT", invoiceNumber: "INV-DEL-1" })
+    );
+    await biz.collection("invoices").doc("inv_done").set(
+      validInvoicePayload(bizId, members.OWNER, allUids, members.OWNER, { status: "COMPLETED", stockDeducted: true, invoiceNumber: "INV-DONE-1" })
+    );
+    await biz.collection("invoices").doc("inv_done_cancel").set(
+      validInvoicePayload(bizId, members.OWNER, allUids, members.OWNER, { status: "COMPLETED", stockDeducted: true, invoiceNumber: "INV-CAN-1" })
+    );
+    await biz.collection("customers").doc("cust_1").set(
+      validCustomerPayload(bizId, members.OWNER, allUids)
+    );
+    await biz.collection("suppliers").doc("sup_1").set(
+      validSupplierPayload(bizId, members.OWNER, allUids)
+    );
+    await biz.collection("dynamicQrs").doc("qr_1").set(
+      validQrPayload(bizId, members.OWNER, allUids)
+    );
+    await biz.collection("members").doc("mem_viewer").set({
+      businessId: bizId,
+      ownerId: members.OWNER,
+      memberUids: allUids,
+      userId: members.VIEWER,
+      email: "viewer@example.com",
+      displayName: "Viewer",
+      role: "VIEWER",
+      status: "ACTIVE",
+      createdAt: ts,
+      updatedAt: ts,
+    });
+  });
+
+  const dbs = {};
+  for (const [role, uid] of Object.entries(members)) {
+    dbs[role] = testEnv.authenticatedContext(uid).firestore();
+  }
+  return { bizId, members, allUids, dbs };
+}
+
+test("RBAC matrix enforces server-side permissions for OWNER, MANAGER, CASHIER, INVENTORY_STAFF, STAFF, and VIEWER", async () => {
+  const { bizId, members, allUids, dbs } = await seedRoleWorkspace();
+  const check = (allowed, promise) => (allowed ? assertSucceeds(promise) : assertFails(promise));
+
+  const roles = ["OWNER", "MANAGER", "CASHIER", "INVENTORY_STAFF", "STAFF", "VIEWER"];
+  const inventoryWriters = new Set(["OWNER", "MANAGER", "INVENTORY_STAFF", "STAFF"]);
+  const labelUsers = new Set(["OWNER", "MANAGER", "CASHIER", "INVENTORY_STAFF", "STAFF"]);
+  const salesWriters = new Set(["OWNER", "MANAGER", "CASHIER", "STAFF"]);
+  const managerOrOwner = new Set(["OWNER", "MANAGER"]);
+
+  for (const role of roles) {
+    const db = dbs[role];
+    const uid = members[role];
+    const biz = db.collection("businesses").doc(bizId);
+
+    // Every role can read workspace docs
+    await assertSucceeds(biz.get());
+    await assertSucceeds(biz.collection("products").doc("prod_1").get());
+    await assertSucceeds(biz.collection("invoices").doc("inv_done").get());
+
+    // Only OWNER can update business settings or members collection
+    await check(
+      role === "OWNER",
+      biz.update({ name: `Renamed by ${role}`, updatedAt: pastDate(1000) })
+    );
+    await check(
+      role === "OWNER",
+      biz.collection("members").doc("mem_viewer").update({
+        displayName: `Viewer-${role}`,
+        updatedAt: pastDate(1000),
+      })
+    );
+
+    // Products create / full update / delete
+    await check(
+      inventoryWriters.has(role),
+      biz.collection("products").doc(`prod_new_${role}`).set(
+        validProductPayload(bizId, members.OWNER, { memberUids: allUids })
+      )
+    );
+    await check(
+      inventoryWriters.has(role),
+      biz.collection("products").doc("prod_1").update({
+        sellingPrice: 200 + roles.indexOf(role),
+        updatedAt: pastDate(900),
+      })
+    );
+
+    // Templates
+    await check(
+      inventoryWriters.has(role),
+      biz.collection("templates").doc(`tpl_new_${role}`).set(
+        validTemplatePayload(bizId, members.OWNER, allUids)
+      )
+    );
+    await check(
+      inventoryWriters.has(role),
+      biz.collection("templates").doc("tpl_1").update({
+        name: `Tpl ${role}`,
+        updatedAt: pastDate(900),
+      })
+    );
+
+    // Suppliers & purchases
+    await check(
+      inventoryWriters.has(role),
+      biz.collection("suppliers").doc(`sup_new_${role}`).set(
+        validSupplierPayload(bizId, members.OWNER, allUids)
+      )
+    );
+    await check(
+      inventoryWriters.has(role),
+      biz.collection("purchases").doc(`pur_${role}`).set(
+        validPurchasePayload(bizId, members.OWNER, allUids, uid)
+      )
+    );
+
+    // Billing records & usage counters (blocks VIEWER)
+    await check(
+      labelUsers.has(role),
+      biz.collection("billingRecords").doc(`bill_${role}`).set(
+        validBillingPayload(bizId, members.OWNER, allUids, uid)
+      )
+    );
+    await check(
+      labelUsers.has(role),
+      biz.collection("usageCounters").doc("2026-12").update({
+        labelsGenerated: 10 + roles.indexOf(role),
+        updatedAt: pastDate(800 - roles.indexOf(role)),
+      })
+    );
+
+    // Inventory transactions (non-SALE STOCK_IN)
+    await check(
+      inventoryWriters.has(role),
+      biz.collection("inventoryTransactions").doc(`tx_in_${role}`).set(
+        validInventoryTxPayload(bizId, members.OWNER, allUids, uid, { type: "STOCK_IN", quantityDelta: 5 })
+      )
+    );
+
+    // Invoices: create, draft edit, completed payment
+    await check(
+      salesWriters.has(role),
+      biz.collection("invoices").doc(`inv_new_${role}`).set(
+        validInvoicePayload(bizId, members.OWNER, allUids, uid, { invoiceNumber: `INV-${role}` })
+      )
+    );
+    await check(
+      salesWriters.has(role),
+      biz.collection("invoices").doc("inv_draft").update({
+        customerName: `Draft ${role}`,
+        updatedAt: pastDate(800 - roles.indexOf(role)),
+      })
+    );
+    await check(
+      salesWriters.has(role),
+      biz.collection("invoices").doc("inv_done").update({
+        paidAmount: 100 + roles.indexOf(role),
+        dueAmount: 270 - roles.indexOf(role),
+        paymentStatus: "PARTIAL",
+        updatedAt: pastDate(800 - roles.indexOf(role)),
+      })
+    );
+
+    // Invoices: cancel draft requires OWNER/MANAGER
+    await check(
+      managerOrOwner.has(role),
+      biz.collection("invoices").doc("inv_draft").update({
+        status: "CANCELLED",
+        cancelReason: `Cancel ${role}`,
+        cancelledBy: uid,
+        cancelledAt: pastDate(700 - roles.indexOf(role)),
+        updatedAt: pastDate(700 - roles.indexOf(role)),
+      })
+    );
+    // Reset inv_draft back to DRAFT so next role is evaluated independently
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await ctx.firestore().collection("businesses").doc(bizId).collection("invoices").doc("inv_draft").set(
+        validInvoicePayload(bizId, members.OWNER, allUids, members.OWNER, { status: "DRAFT" })
+      );
+    });
+
+    // Customers create/update vs delete
+    await check(
+      salesWriters.has(role),
+      biz.collection("customers").doc(`cust_new_${role}`).set(
+        validCustomerPayload(bizId, members.OWNER, allUids)
+      )
+    );
+    await check(
+      salesWriters.has(role),
+      biz.collection("customers").doc("cust_1").update({
+        loyaltyPoints: 10 + roles.indexOf(role),
+        updatedAt: pastDate(700 - roles.indexOf(role)),
+      })
+    );
+
+    // Dynamic QRs create/update vs scanCount vs delete
+    await check(
+      inventoryWriters.has(role),
+      biz.collection("dynamicQrs").doc(`qr_new_${role}`).set(
+        validQrPayload(bizId, members.OWNER, allUids)
+      )
+    );
+    await check(
+      inventoryWriters.has(role),
+      biz.collection("dynamicQrs").doc("qr_1").update({
+        label: `Label ${role}`,
+        updatedAt: pastDate(700 - roles.indexOf(role)),
+      })
+    );
+    await check(
+      labelUsers.has(role),
+      biz.collection("dynamicQrs").doc("qr_1").update({
+        scanCount: 2 + roles.indexOf(role),
+        updatedAt: pastDate(600 - roles.indexOf(role)),
+      })
+    );
+  }
+
+  // Verify delete restrictions on real existing docs (OWNER/MANAGER only for draft invoice, customer, dynamicQr)
+  for (const role of roles) {
+    const biz = dbs[role].collection("businesses").doc(bizId);
+    // Seed fresh target docs before each role's delete attempt
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const s = ctx.firestore().collection("businesses").doc(bizId);
+      await s.collection("products").doc("prod_del_target").set(validProductPayload(bizId, members.OWNER, { memberUids: allUids }));
+      await s.collection("templates").doc("tpl_del_target").set(validTemplatePayload(bizId, members.OWNER, allUids));
+      await s.collection("suppliers").doc("sup_del_target").set(validSupplierPayload(bizId, members.OWNER, allUids));
+      await s.collection("invoices").doc("inv_del_target").set(validInvoicePayload(bizId, members.OWNER, allUids, members.OWNER, { status: "DRAFT" }));
+      await s.collection("customers").doc("cust_del_target").set(validCustomerPayload(bizId, members.OWNER, allUids));
+      await s.collection("dynamicQrs").doc("qr_del_target").set(validQrPayload(bizId, members.OWNER, allUids));
+      await s.collection("invoices").doc("inv_can_target").set(validInvoicePayload(bizId, members.OWNER, allUids, members.OWNER, { status: "COMPLETED", stockDeducted: true }));
+    });
+    await check(inventoryWriters.has(role), biz.collection("products").doc("prod_del_target").delete());
+    await check(inventoryWriters.has(role), biz.collection("templates").doc("tpl_del_target").delete());
+    await check(inventoryWriters.has(role), biz.collection("suppliers").doc("sup_del_target").delete());
+    await check(managerOrOwner.has(role), biz.collection("invoices").doc("inv_del_target").delete());
+    await check(managerOrOwner.has(role), biz.collection("customers").doc("cust_del_target").delete());
+    await check(managerOrOwner.has(role), biz.collection("dynamicQrs").doc("qr_del_target").delete());
+    await check(
+      managerOrOwner.has(role),
+      biz.collection("invoices").doc("inv_can_target").update({
+        status: "CANCELLED",
+        cancelReason: "Return",
+        cancelledBy: members[role],
+        cancelledAt: pastDate(500),
+        updatedAt: pastDate(500),
+      })
+    );
+  }
+});
+
+test("Cashier checkout permits downward stock deduction and SALE ledger, blocks price edits and stock inflation", async () => {
+  const { bizId, members, allUids, dbs } = await seedRoleWorkspace();
+  const cashierBiz = dbs.CASHIER.collection("businesses").doc(bizId);
+
+  // Legitimate checkout actions succeed
+  await assertSucceeds(
+    cashierBiz.collection("invoices").doc("inv_checkout").set(
+      validInvoicePayload(bizId, members.OWNER, allUids, members.CASHIER, {
+        status: "COMPLETED",
+        stockDeducted: true,
+        invoiceNumber: "INV-CHK-1",
+      })
+    )
+  );
+  await assertSucceeds(
+    cashierBiz.collection("products").doc("prod_1").update({
+      stock: 38,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    cashierBiz.collection("inventoryTransactions").doc("tx_sale_1").set(
+      validInventoryTxPayload(bizId, members.OWNER, allUids, members.CASHIER, {
+        type: "SALE",
+        quantityDelta: -2,
+        previousStock: 40,
+        newStock: 38,
+      })
+    )
+  );
+  await assertSucceeds(
+    cashierBiz.collection("customers").doc("cust_1").update({
+      totalPurchases: 370,
+      outstandingBalance: 370,
+      loyaltyPoints: 3,
+      invoiceCount: 1,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Disallowed cashier actions fail
+  await assertFails(
+    cashierBiz.collection("products").doc("prod_1").update({
+      stock: 100,
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    cashierBiz.collection("products").doc("prod_1").update({
+      stock: 37,
+      sellingPrice: 1,
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertFails(
+    cashierBiz.collection("inventoryTransactions").doc("tx_adj_bad").set(
+      validInventoryTxPayload(bizId, members.OWNER, allUids, members.CASHIER, {
+        type: "ADJUSTMENT",
+        quantityDelta: -1,
+        previousStock: 38,
+        newStock: 37,
+      })
+    )
+  );
+  await assertFails(
+    cashierBiz.collection("inventoryTransactions").doc("tx_sale_pos").set(
+      validInventoryTxPayload(bizId, members.OWNER, allUids, members.CASHIER, {
+        type: "SALE",
+        quantityDelta: 5,
+        previousStock: 38,
+        newStock: 43,
+      })
+    )
+  );
+  await assertFails(
+    cashierBiz.collection("dynamicQrs").doc("qr_1").update({
+      targetContent: "https://evil.example",
+      updatedAt: pastDate(400),
+    })
+  );
+});
+
+test("Legacy member without memberRoles entry or forged OWNER map entry defaults to VIEWER; self-escalation fails", async () => {
+  const LEGACY_UID = "legacy_member_5";
+  const SPOOF_OWNER_UID = "spoof_owner_6";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const legacyDb = testEnv.authenticatedContext(LEGACY_UID).firestore();
+  const spoofDb = testEnv.authenticatedContext(SPOOF_OWNER_UID).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("businesses").doc("biz_legacy").set(
+      validBusinessPayload(ALICE_UID, {
+        memberUids: [ALICE_UID, LEGACY_UID, SPOOF_OWNER_UID],
+        memberRoles: { [SPOOF_OWNER_UID]: "OWNER" },
+      })
+    );
+    await db.collection("businesses").doc("biz_legacy").collection("products").doc("prod_1").set(
+      validProductPayload("biz_legacy", ALICE_UID, { memberUids: [ALICE_UID, LEGACY_UID, SPOOF_OWNER_UID] })
+    );
+  });
+
+  // Read allowed for both
+  await assertSucceeds(legacyDb.collection("businesses").doc("biz_legacy").get());
+  await assertSucceeds(legacyDb.collection("businesses").doc("biz_legacy").collection("products").doc("prod_1").get());
+  await assertSucceeds(spoofDb.collection("businesses").doc("biz_legacy").get());
+
+  // Writes denied for legacy unlisted member AND forged OWNER role in map
+  await assertFails(
+    legacyDb.collection("businesses").doc("biz_legacy").collection("products").doc("prod_1").update({
+      stock: 10,
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    spoofDb.collection("businesses").doc("biz_legacy").update({
+      name: "Spoofed",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    spoofDb.collection("businesses").doc("biz_legacy").collection("products").doc("prod_1").update({
+      stock: 10,
+      updatedAt: pastDate(500),
+    })
+  );
+
+  // Self-role escalation via memberRoles or memberUids fails
+  await assertFails(
+    legacyDb.collection("businesses").doc("biz_legacy").update({
+      memberRoles: { [LEGACY_UID]: "MANAGER" },
+      updatedAt: pastDate(500),
+    })
+  );
+  // Even after Alice promotes LEGACY_UID to MANAGER, LEGACY_UID cannot self-promote to OWNER
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_legacy").update({
+      memberRoles: { [LEGACY_UID]: "MANAGER" },
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertFails(
+    legacyDb.collection("businesses").doc("biz_legacy").update({
+      memberRoles: { [LEGACY_UID]: "OWNER" },
+      updatedAt: pastDate(400),
+    })
+  );
+});
+
+test("Revoked member immediately loses all read and write access even with stale subcollection memberUids", async () => {
+  const STAFF_UID = "staff_to_revoke";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(STAFF_UID).firestore();
+  const ts = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_rev").set(
+      validBusinessPayload(ALICE_UID, {
+        memberUids: [ALICE_UID, STAFF_UID],
+        memberRoles: { [STAFF_UID]: "MANAGER" },
+      })
+    )
+  );
+  const biz = aliceDb.collection("businesses").doc("biz_rev");
+  await assertSucceeds(biz.collection("members").doc("mem_1").set({
+    businessId: "biz_rev",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, STAFF_UID],
+    userId: STAFF_UID,
+    email: "staff@example.com",
+    displayName: "Staff",
+    role: "MANAGER",
+    status: "ACTIVE",
+    createdAt: ts,
+    updatedAt: ts,
+  }));
+  await assertSucceeds(biz.collection("products").doc("prod_1").set(
+    validProductPayload("biz_rev", ALICE_UID, { memberUids: [ALICE_UID, STAFF_UID] })
+  ));
+  await assertSucceeds(biz.collection("invoices").doc("inv_1").set(
+    validInvoicePayload("biz_rev", ALICE_UID, [ALICE_UID, STAFF_UID], ALICE_UID)
+  ));
+
+  // Verify active access before revocation
+  await assertSucceeds(staffDb.collection("businesses").doc("biz_rev").collection("products").doc("prod_1").get());
+
+  // Atomic revoke: remove from memberUids & memberRoles + mark member doc REVOKED
+  const batch = aliceDb.batch();
+  batch.update(biz, {
+    memberUids: [ALICE_UID],
+    memberRoles: {},
+    updatedAt: pastDate(500),
+  });
+  batch.update(biz.collection("members").doc("mem_1"), {
+    status: "REVOKED",
+    memberUids: [ALICE_UID],
+    updatedAt: pastDate(500),
+  });
+  await assertSucceeds(batch.commit());
+
+  // Stale STAFF_UID still sits inside prod_1.memberUids and inv_1.memberUids, yet all access is denied
+  const sBiz = staffDb.collection("businesses").doc("biz_rev");
+  await assertFails(sBiz.get());
+  await assertFails(sBiz.collection("members").doc("mem_1").get());
+  await assertFails(sBiz.collection("products").doc("prod_1").get());
+  await assertFails(sBiz.collection("products").where("memberUids", "array-contains", STAFF_UID).get());
+  await assertFails(sBiz.collection("products").doc("prod_1").update({ stock: 1, updatedAt: pastDate(400) }));
+  await assertFails(sBiz.collection("products").doc("prod_1").delete());
+  await assertFails(sBiz.collection("invoices").doc("inv_1").get());
+  await assertFails(sBiz.collection("invoices").doc("inv_1").update({ customerName: "Bad", updatedAt: pastDate(400) }));
+  await assertFails(sBiz.collection("usageCounters").doc("2026-12").get());
+  await assertFails(staffDb.collection("subscriptions").doc("biz_rev").get());
+});
+
+test("Suspended business is read-only for tenants and recoverable only by Super Admin", async () => {
+  const MGR_UID = "mgr_suspended_biz";
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const mgrDb = testEnv.authenticatedContext(MGR_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true, superAdmin: true })
+    .firestore();
+  await seedPlatformAdmin(ADMIN_UID, ADMIN_EMAIL);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("businesses").doc("biz_susp").set(
+      validBusinessPayload(ALICE_UID, {
+        status: "SUSPENDED",
+        memberUids: [ALICE_UID, MGR_UID],
+        memberRoles: { [MGR_UID]: "MANAGER" },
+      })
+    );
+    const biz = db.collection("businesses").doc("biz_susp");
+    await biz.collection("products").doc("prod_1").set(
+      validProductPayload("biz_susp", ALICE_UID, { memberUids: [ALICE_UID, MGR_UID] })
+    );
+    await biz.collection("invoices").doc("inv_1").set(
+      validInvoicePayload("biz_susp", ALICE_UID, [ALICE_UID, MGR_UID], ALICE_UID)
+    );
+  });
+
+  const aBiz = aliceDb.collection("businesses").doc("biz_susp");
+  const mBiz = mgrDb.collection("businesses").doc("biz_susp");
+
+  // Read-only preserved for owner & active member (including missing usage/sub get)
+  await assertSucceeds(aBiz.get());
+  await assertSucceeds(aBiz.collection("products").doc("prod_1").get());
+  await assertSucceeds(mBiz.collection("invoices").doc("inv_1").get());
+  await assertSucceeds(aBiz.collection("usageCounters").doc("2026-12").get());
+  await assertSucceeds(aliceDb.collection("subscriptions").doc("biz_susp").get());
+
+  // All tenant writes blocked, including owner self-unsuspend and subscription create
+  await assertFails(aBiz.update({ status: "ACTIVE", updatedAt: pastDate(500) }));
+  await assertFails(aBiz.update({ name: "Try Edit", updatedAt: pastDate(500) }));
+  await assertFails(aBiz.collection("products").doc("prod_1").update({ stock: 10, updatedAt: pastDate(500) }));
+  await assertFails(mBiz.collection("products").doc("prod_new").set(validProductPayload("biz_susp", ALICE_UID, { memberUids: [ALICE_UID, MGR_UID] })));
+  await assertFails(aBiz.collection("templates").doc("tpl_1").set(validTemplatePayload("biz_susp", ALICE_UID, [ALICE_UID, MGR_UID])));
+  await assertFails(aBiz.collection("invoices").doc("inv_1").update({ customerName: "Edit", updatedAt: pastDate(500) }));
+  await assertFails(aBiz.collection("billingRecords").doc("b1").set(validBillingPayload("biz_susp", ALICE_UID, [ALICE_UID, MGR_UID], ALICE_UID)));
+  await assertFails(aBiz.collection("dynamicQrs").doc("q1").set(validQrPayload("biz_susp", ALICE_UID, [ALICE_UID, MGR_UID])));
+  await assertFails(aBiz.collection("usageCounters").doc("2026-12").set(validUsagePayload("biz_susp", ALICE_UID, [ALICE_UID, MGR_UID])));
+  await assertFails(aBiz.collection("members").doc("m1").set({
+    businessId: "biz_susp",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID],
+    email: "x@example.com",
+    displayName: "X",
+    role: "STAFF",
+    status: "INVITED",
+    createdAt: pastDate(1000),
+    updatedAt: pastDate(1000),
+  }));
+  await assertFails(aliceDb.collection("subscriptions").doc("biz_susp").set({
+    businessId: "biz_susp",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID],
+    planId: "FREE",
+    status: "TRIAL",
+    billingCycle: "MONTHLY",
+    updatedAt: pastDate(500),
+  }));
+
+  // Super Admin can read and restore business to ACTIVE
+  await assertSucceeds(adminDb.collection("businesses").doc("biz_susp").get());
+  await assertSucceeds(adminDb.collection("businesses").doc("biz_susp").update({
+    status: "ACTIVE",
+    updatedAt: pastDate(400),
+  }));
+
+  // Tenant writes immediately resume
+  await assertSucceeds(aBiz.collection("products").doc("prod_1").update({ stock: 39, updatedAt: pastDate(300) }));
+  await assertSucceeds(mBiz.collection("invoices").doc("inv_1").update({ customerName: "Restored", updatedAt: pastDate(300) }));
+});
+
+test("Suspended user is locked out of tenant operations while preserving own profile get, notifications read, first-time signup, and Super Admin recovery", async () => {
+  const SUSP_UID = "suspended_user_1";
+  const NEW_UID = "brand_new_user_2";
+  const suspDb = testEnv.authenticatedContext(SUSP_UID).firestore();
+  const newDb = testEnv.authenticatedContext(NEW_UID).firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true, superAdmin: true })
+    .firestore();
+  await seedPlatformAdmin(ADMIN_UID, ADMIN_EMAIL);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(SUSP_UID).set(validUserPayload(SUSP_UID, { accountStatus: "SUSPENDED" }));
+    await db.collection("users").doc(SUSP_UID).collection("notifications").doc("n1").set({
+      type: "ACCOUNT_SUSPENDED",
+      title: "Suspended",
+      message: "Contact support",
+      read: false,
+      createdAt: pastDate(5000),
+    });
+    await db.collection("businesses").doc("biz_of_susp").set(validBusinessPayload(SUSP_UID));
+    await db.collection("businesses").doc("biz_of_susp").collection("products").doc("prod_1").set(
+      validProductPayload("biz_of_susp", SUSP_UID)
+    );
+    await db.collection("subscriptionPlans").doc("FREE").set({
+      planCode: "FREE",
+      name: "Free",
+      monthlyPrice: 0,
+      yearlyPrice: 0,
+      currency: "BDT",
+      productLimit: 50,
+      staffLimit: 1,
+      monthlyPdfLimit: 10,
+      barcodeLimit: 100,
+      qrLimit: 100,
+      trialDays: 0,
+      visible: true,
+      features: ["Basic"],
+      updatedAt: pastDate(5000),
+    });
+  });
+
+  // Suspended user CAN still read own profile and own notifications (for SuspendedAccountScreen)
+  await assertSucceeds(suspDb.collection("users").doc(SUSP_UID).get());
+  await assertSucceeds(suspDb.collection("users").doc(SUSP_UID).collection("notifications").doc("n1").get());
+  await assertSucceeds(suspDb.collection("users").doc(SUSP_UID).collection("notifications").get());
+
+  // Suspended user is BLOCKED from profile edits, self-unsuspend, notification updates, plans, audit logs, workspace creation, and tenant reads/writes (including missing docs!)
+  await assertFails(suspDb.collection("users").doc(SUSP_UID).update({ displayName: "Hack", updatedAt: pastDate(500) }));
+  await assertFails(suspDb.collection("users").doc(SUSP_UID).update({ accountStatus: "ACTIVE", updatedAt: pastDate(500) }));
+  await assertFails(suspDb.collection("users").doc(SUSP_UID).collection("notifications").doc("n1").update({ read: true }));
+  await assertFails(suspDb.collection("subscriptionPlans").doc("FREE").get());
+  await assertFails(suspDb.collection("auditLogs").doc("log_susp").set({
+    actorUid: SUSP_UID,
+    actorEmail: "susp@example.com",
+    businessId: "biz_of_susp",
+    action: "TRY_WRITE",
+    summary: "Blocked",
+    createdAt: pastDate(500),
+  }));
+  await assertFails(suspDb.collection("businesses").doc("biz_new_susp").set(validBusinessPayload(SUSP_UID)));
+  await assertFails(suspDb.collection("businesses").doc("biz_of_susp").get());
+  await assertFails(suspDb.collection("businesses").where("memberUids", "array-contains", SUSP_UID).get());
+  await assertFails(suspDb.collection("businesses").doc("biz_of_susp").collection("products").doc("prod_1").get());
+  await assertFails(suspDb.collection("businesses").doc("biz_of_susp").collection("products").doc("prod_1").update({ stock: 1, updatedAt: pastDate(500) }));
+  await assertFails(suspDb.collection("businesses").doc("biz_of_susp").collection("usageCounters").doc("2026-12").get());
+  await assertFails(suspDb.collection("subscriptions").doc("biz_of_susp").get());
+
+  // Brand-new user with NO users/{uid} doc CAN still register and create a workspace
+  await assertSucceeds(newDb.collection("users").doc(NEW_UID).set(validUserPayload(NEW_UID)));
+  await assertSucceeds(newDb.collection("businesses").doc("biz_new_ok").set(validBusinessPayload(NEW_UID)));
+
+  // Super Admin can read and restore suspended user to ACTIVE
+  await assertSucceeds(adminDb.collection("users").doc(SUSP_UID).get());
+  await assertSucceeds(adminDb.collection("users").doc(SUSP_UID).update({
+    accountStatus: "ACTIVE",
+    updatedAt: pastDate(400),
+  }));
+
+  // Access immediately resumes for restored user
+  await assertSucceeds(suspDb.collection("businesses").doc("biz_of_susp").get());
+  await assertSucceeds(suspDb.collection("businesses").doc("biz_of_susp").collection("products").doc("prod_1").get());
+  await assertSucceeds(suspDb.collection("businesses").doc("biz_of_susp").collection("usageCounters").doc("2026-12").get());
+  await assertSucceeds(suspDb.collection("subscriptions").doc("biz_of_susp").get());
+  await assertSucceeds(suspDb.collection("subscriptionPlans").doc("FREE").get());
+});
 

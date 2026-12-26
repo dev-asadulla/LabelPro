@@ -1,7 +1,7 @@
 {
   "firestore": [
     {
-      "database": "ai-studio-android-labelpro-f47e6646-0df8-4bf4-ad64-4b35c9018c70",
+      "database": "(default)",
       "rules": "firestore.rules"
     }
   ],

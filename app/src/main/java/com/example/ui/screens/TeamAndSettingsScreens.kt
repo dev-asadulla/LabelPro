@@ -67,11 +67,22 @@ fun TeamScreen(
     staffLimit: Long,
     currentRole: BusinessRole,
     onInvite: (String, String, String) -> Unit,
-    onUpdateRole: (String, String, String) -> Unit
+    onUpdateRole: (BusinessMember, String, String) -> Unit,
+    onSyncLegacyRoles: () -> Unit = {}
 ) {
     var showInvite by remember { mutableStateOf(false) }
     val canManageStaff = BillingEngine.RolePermissions.canManageStaff(currentRole)
     val assignable = BusinessRole.assignableRoles
+    val unsyncedCount = remember(members, business.memberRoles, business.memberUids, business.ownerId) {
+        members.count { m ->
+            val uid = m.userId.trim()
+            uid.isNotBlank() &&
+                uid != business.ownerId &&
+                uid in business.memberUids &&
+                m.status.equals("ACTIVE", ignoreCase = true) &&
+                business.memberRoles[uid] != m.role
+        }
+    }
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
@@ -111,6 +122,12 @@ fun TeamScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (canManageStaff && unsyncedCount > 0) {
+                        Spacer(Modifier.height(4.dp))
+                        OutlinedButton(onClick = onSyncLegacyRoles) {
+                            Text("Sync $unsyncedCount legacy role(s) to security rules")
+                        }
+                    }
                 }
             }
         }
@@ -137,6 +154,14 @@ fun TeamScreen(
                             StatusPill(m.status, statusColor(m.status))
                         }
                     }
+                    if (m.userId.isBlank() && m.status == "INVITED") {
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            "Pending account link — no workspace access until assigned a verified user ID.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (canManageStaff && m.role != BusinessRole.OWNER.name) {
                         Spacer(Modifier.height(8.dp))
                         Row(
@@ -146,12 +171,12 @@ fun TeamScreen(
                             assignable.forEach { role ->
                                 FilterChip(
                                     selected = m.role == role.name,
-                                    onClick = { onUpdateRole(m.id, role.name, m.status) },
+                                    onClick = { onUpdateRole(m, role.name, m.status) },
                                     label = { Text(role.displayName) }
                                 )
                             }
                             if (m.status != "REVOKED") {
-                                TextButton(onClick = { onUpdateRole(m.id, m.role, "REVOKED") }) { Text("Revoke") }
+                                TextButton(onClick = { onUpdateRole(m, m.role, "REVOKED") }) { Text("Revoke") }
                             }
                         }
                     }

@@ -1,0 +1,47 @@
+{
+  "project_info": {
+    "project_number": "650778003798",
+    "project_id": "labelpro-business",
+    "storage_bucket": "labelpro-business.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:650778003798:android:759d683de7623324f62ef7",
+        "android_client_info": {
+          "package_name": "com.aistudio.labelpro.kxbqmr"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "650778003798-d06cch9kgd55p4uv1d2pcl4lcpi7132a.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.labelpro.kxbqmr",
+            "certificate_hash": "706d88314f146ec522b96311833eaaf285b50b62"
+          }
+        },
+        {
+          "client_id": "650778003798-k7p288e1hhl9hlq7isfba9rv1bqk5h9i.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCOofzRp_qdwNyIL2hUFeM4vrSf_x1nG2o"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "650778003798-k7p288e1hhl9hlq7isfba9rv1bqk5h9i.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -23,6 +23,7 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.snapshots
@@ -333,6 +334,7 @@ class LabelProRepository(
                 "status" to "ACTIVE",
                 "planId" to PlanTier.FREE.name,
                 "memberUids" to memberUids,
+                "memberRoles" to emptyMap<String, String>(),
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -811,26 +813,107 @@ class LabelProRepository(
     }
 
     suspend fun updateMemberRoleOrStatus(
-        businessId: String,
-        memberId: String,
+        business: Business,
+        member: BusinessMember,
         role: String,
         status: String
     ): Result<Unit> {
-        val ref = db.collection("businesses").document(businessId).collection("members").document(memberId)
+        val memberRef = db.collection("businesses").document(business.id)
+            .collection("members").document(member.id)
+        val bizRef = db.collection("businesses").document(business.id)
+        val safeRole = role.uppercase(Locale.US)
+        val safeStatus = status.uppercase(Locale.US)
+        val assignableRoleNames = setOf("MANAGER", "CASHIER", "INVENTORY_STAFF", "STAFF", "VIEWER")
         return try {
             requireUserId()
-            ref.update(
+            require(member.id.isNotBlank()) { "Member ID is required." }
+            require(member.role != "OWNER" && member.userId != business.ownerId) {
+                "The workspace Owner role cannot be changed or revoked."
+            }
+            require(safeRole in assignableRoleNames) { "Invalid staff role: $safeRole." }
+            require(safeStatus in setOf("ACTIVE", "INVITED", "REVOKED")) { "Invalid member status: $safeStatus." }
+
+            val batch = db.batch()
+            batch.update(
+                memberRef,
                 mapOf(
-                    "role" to role,
-                    "status" to status,
+                    "role" to safeRole,
+                    "status" to safeStatus,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-            ).await()
+            )
+            val targetUid = member.userId.trim()
+            if (targetUid.isNotBlank() && targetUid != business.ownerId) {
+                if (safeStatus == "ACTIVE") {
+                    if (targetUid !in business.memberUids && business.memberUids.size >= 50) {
+                        error("Workspace member limit (50) reached.")
+                    }
+                    batch.update(
+                        bizRef,
+                        FieldPath.of("memberUids"), FieldValue.arrayUnion(targetUid),
+                        FieldPath.of("memberRoles", targetUid), safeRole,
+                        FieldPath.of("updatedAt"), FieldValue.serverTimestamp()
+                    )
+                } else {
+                    // REVOKED or INVITED: immediately strip access from parent business
+                    batch.update(
+                        bizRef,
+                        FieldPath.of("memberUids"), FieldValue.arrayRemove(targetUid),
+                        FieldPath.of("memberRoles", targetUid), FieldValue.delete(),
+                        FieldPath.of("updatedAt"), FieldValue.serverTimestamp()
+                    )
+                }
+            }
+            batch.commit().await()
+            val action = if (safeStatus == "REVOKED") "STAFF_REVOKED" else "STAFF_UPDATED"
+            logAuditEvent(business.id, action, "Updated ${member.email} to $safeRole ($safeStatus)")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, ref.path)
+            handleFirestoreError(e, OperationType.UPDATE, memberRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncLegacyMemberRoles(
+        business: Business,
+        roster: List<BusinessMember>
+    ): Result<Int> {
+        val bizRef = db.collection("businesses").document(business.id)
+        val assignableRoleNames = setOf("MANAGER", "CASHIER", "INVENTORY_STAFF", "STAFF", "VIEWER")
+        return try {
+            requireUserId()
+            val nextRoles = business.memberRoles.toMutableMap()
+            var synced = 0
+            roster.forEach { member ->
+                val uid = member.userId.trim()
+                if (uid.isNotBlank() && uid != business.ownerId && uid in business.memberUids) {
+                    if (member.status.equals("ACTIVE", ignoreCase = true) && member.role in assignableRoleNames) {
+                        if (nextRoles[uid] != member.role) {
+                            nextRoles[uid] = member.role
+                            synced++
+                        }
+                    } else if (member.status.equals("REVOKED", ignoreCase = true) && nextRoles.remove(uid) != null) {
+                        synced++
+                    }
+                }
+            }
+            if (synced > 0) {
+                val cleanRoles = nextRoles.filterKeys { it != business.ownerId && it in business.memberUids }
+                bizRef.update(
+                    mapOf(
+                        "memberRoles" to cleanRoles,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                logAuditEvent(business.id, "STAFF_ROLES_SYNCED", "Synced $synced legacy member role(s)")
+            }
+            Result.success(synced)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, bizRef.path)
             Result.failure(e)
         }
     }

@@ -288,6 +288,7 @@ data class Business(
     val status: String = "ACTIVE",
     val planId: String = PlanTier.FREE.name,
     val memberUids: List<String> = emptyList(),
+    val memberRoles: Map<String, String> = emptyMap(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

@@ -3,12 +3,11 @@ import { getAuth, Auth } from "firebase-admin/auth";
 import { getFirestore, Firestore } from "firebase-admin/firestore";
 
 /**
- * Named Firestore Enterprise database provisioned for LabelPro Business.
- * Always target this explicit database ID (never the unprovisioned "(default)").
+ * Firestore database ID for LabelPro Business (Standard edition in asia-south1).
+ * Defaults to "(default)" and can be overridden via FIRESTORE_DATABASE_ID env var.
  */
 export const FIRESTORE_DATABASE_ID =
-  process.env.FIRESTORE_DATABASE_ID ||
-  "ai-studio-android-labelpro-f47e6646-0df8-4bf4-ad64-4b35c9018c70";
+  process.env.FIRESTORE_DATABASE_ID || "(default)";
 
 export const FUNCTIONS_REGION = process.env.FUNCTIONS_REGION || "asia-southeast1";
 
@@ -43,5 +42,7 @@ export function getAdminAuth(): Auth {
 }
 
 export function getAdminDb(): Firestore {
-  return getFirestore(getAdminApp(), FIRESTORE_DATABASE_ID);
+  return FIRESTORE_DATABASE_ID === "(default)"
+    ? getFirestore(getAdminApp())
+    : getFirestore(getAdminApp(), FIRESTORE_DATABASE_ID);
 }
