@@ -17,7 +17,6 @@ import com.example.data.model.DynamicQrRecord
 import com.example.data.model.InventoryTransaction
 import com.example.data.model.Invoice
 import com.example.data.model.LabelTemplate
-import com.example.data.model.PlatformAdminInvite
 import com.example.data.model.PlatformAdminRecord
 import com.example.data.model.Product
 import com.example.data.model.PurchaseItem
@@ -81,11 +80,7 @@ class AppViewModel(
     private val _isPlatformAdmin = MutableStateFlow(false)
     val isPlatformAdmin: StateFlow<Boolean> = _isPlatformAdmin.asStateFlow()
 
-    private val _adminBackendNotice = MutableStateFlow<String?>(null)
-    val adminBackendNotice: StateFlow<String?> = _adminBackendNotice.asStateFlow()
-
     private val _adminLiveAdmins = MutableStateFlow<List<PlatformAdminRecord>>(emptyList())
-    private val _adminLiveInvites = MutableStateFlow<List<PlatformAdminInvite>>(emptyList())
     private val _adminLiveLogs = MutableStateFlow<List<AuditLog>>(emptyList())
 
     private val _darkTheme = MutableStateFlow(initialDarkTheme)
@@ -276,16 +271,6 @@ class AppViewModel(
         if (liveList.isNotEmpty()) liveList else fsList
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
-    val adminInvites: StateFlow<List<PlatformAdminInvite>> = combine(
-        isPlatformAdmin.flatMapLatest { isAdmin ->
-            if (!isAdmin) flowOf(emptyList())
-            else safeFlow(adminRepo.observePlatformAdminInvites(), emptyList(), "PlatformAdminInvites")
-        },
-        _adminLiveInvites
-    ) { fsList, liveList ->
-        if (liveList.isNotEmpty()) liveList else fsList
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
-
     val adminSecurityLogs: StateFlow<List<AuditLog>> = combine(
         adminAuditLogs,
         _adminLiveLogs
@@ -330,7 +315,6 @@ class AppViewModel(
                 refreshAdminOverview()
             } else {
                 _adminLiveAdmins.value = emptyList()
-                _adminLiveInvites.value = emptyList()
                 _adminLiveLogs.value = emptyList()
                 if (_selectedDestination.value == AppDestination.SUPER_ADMIN) {
                     _selectedDestination.value = AppDestination.DASHBOARD
@@ -342,18 +326,7 @@ class AppViewModel(
 
     fun refreshAdminOverview() {
         if (!_isPlatformAdmin.value) return
-        viewModelScope.launch {
-            adminRepo.fetchAdminOverviewViaBackend()
-                .onSuccess { payload ->
-                    _adminLiveAdmins.value = payload.admins
-                    _adminLiveInvites.value = payload.invites
-                    _adminLiveLogs.value = payload.adminLogs
-                    _adminBackendNotice.value = null
-                }
-                .onFailure { err ->
-                    _adminBackendNotice.value = err.message
-                }
-        }
+        // Live Firestore snapshot flows populate the overview; no callable backend is used.
     }
 
     fun markNotificationRead(notificationId: String) {
@@ -703,33 +676,12 @@ class AppViewModel(
         }
     }
 
-    fun adminInviteSuperAdmin(email: String, note: String) {
+    fun adminGrantSuperAdmin(uid: String, email: String, displayName: String) {
         viewModelScope.launch {
             _busy.value = true
-            adminRepo.invitePlatformAdmin(email, note)
-                .onSuccess { res ->
-                    val statusMsg = when {
-                        res.accountExists && res.emailVerified -> "Account found & verified — ready to grant access."
-                        res.accountExists -> "Account found, email NOT verified yet."
-                        else -> "No Firebase account yet. Ask them to sign in first."
-                    }
-                    emitMessage("Invited ${res.email}. $statusMsg")
-                    refreshAdminOverview()
-                }
-                .onFailure { emitMessage(it.userFriendlyMessage("Could not send admin invitation.")) }
-            _busy.value = false
-        }
-    }
-
-    fun adminGrantSuperAdminByEmail(email: String) {
-        viewModelScope.launch {
-            _busy.value = true
-            adminRepo.grantPlatformAdmin(email, confirmed = true)
-                .onSuccess {
-                    emitMessage("Granted Super Admin claim & active access to $email.")
-                    refreshAdminOverview()
-                }
-                .onFailure { emitMessage(it.userFriendlyMessage("Could not grant Super Admin access.")) }
+            adminRepo.grantPlatformAdmin(uid, email, displayName)
+                .onSuccess { emitMessage("Approved Super Admin access for $email. The user must sign out and sign in again.") }
+                .onFailure { emitMessage(it.userFriendlyMessage("Could not approve Super Admin access.")) }
             _busy.value = false
         }
     }
@@ -738,23 +690,9 @@ class AppViewModel(
         viewModelScope.launch {
             _busy.value = true
             adminRepo.revokePlatformAdmin(userId, confirmed = true)
-                .onSuccess {
-                    emitMessage("Revoked Super Admin access & refresh tokens for $email.")
-                    refreshAdminOverview()
-                }
-                .onFailure { emitMessage(it.userFriendlyMessage("Could not revoke Super Admin.")) }
+                .onSuccess { emitMessage("Super Admin access revoked for $email. Existing ID tokens may remain usable until expiry; ask the user to sign out.") }
+                .onFailure { emitMessage(it.userFriendlyMessage("Could not revoke Super Admin access.")) }
             _busy.value = false
-        }
-    }
-
-    fun adminCancelAdminInvite(inviteId: String, email: String) {
-        viewModelScope.launch {
-            adminRepo.cancelAdminInvite(inviteId)
-                .onSuccess {
-                    emitMessage("Cancelled invitation for $email.")
-                    refreshAdminOverview()
-                }
-                .onFailure { emitMessage(it.userFriendlyMessage("Could not cancel invitation.")) }
         }
     }
 

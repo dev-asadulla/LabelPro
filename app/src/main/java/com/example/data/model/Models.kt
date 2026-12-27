@@ -206,7 +206,7 @@ data class PlatformAdminRecord(
     @ServerTimestamp val assignedAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     @ServerTimestamp val revokedAt: Timestamp? = null,
-    // Populated only from Cloud Function `listSuperAdminOverview` (not stored in Firestore)
+    // Legacy optional diagnostic fields; Spark-compatible authorization does not use custom claims.
     val claimVerified: Boolean? = null,
     val authDisabled: Boolean? = null,
     val emailVerified: Boolean? = null
@@ -246,6 +246,7 @@ data class UserNotification(
 
 data class AdminAuthStatus(
     val isAuthorized: Boolean = false,
+    // Retained for UI/API compatibility; Spark-compatible access does not use custom claims.
     val hasCustomClaim: Boolean = false,
     val isEmailVerified: Boolean = false,
     val hasActiveRecord: Boolean = false,

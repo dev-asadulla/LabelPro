@@ -18,3 +18,7 @@ local.properties
 debug.keystore
 .android-preview/
 *-debug.log
+# Local development files
+/.idea/
+/node_modules/
+/gradle/gradle-daemon-jvm.properties

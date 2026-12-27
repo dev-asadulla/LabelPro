@@ -46,7 +46,6 @@ import com.example.data.model.AdminAuthStatus
 import com.example.data.model.AuditLog
 import com.example.data.model.Business
 import com.example.data.model.PlanTier
-import com.example.data.model.PlatformAdminInvite
 import com.example.data.model.PlatformAdminRecord
 import com.example.data.model.Subscription
 import com.example.data.model.SubscriptionPlan
@@ -62,12 +61,10 @@ import com.example.ui.theme.Sky500
 fun SuperAdminScreen(
     currentUserUid: String,
     authStatus: AdminAuthStatus,
-    backendNotice: String?,
     allBusinesses: List<Business>,
     allSubscriptions: List<Subscription>,
     allUsers: List<UserProfile>,
     platformAdmins: List<PlatformAdminRecord>,
-    adminInvites: List<PlatformAdminInvite>,
     plans: List<SubscriptionPlan>,
     auditLogs: List<AuditLog>,
     adminSecurityLogs: List<AuditLog>,
@@ -77,18 +74,15 @@ fun SuperAdminScreen(
     onSetUserStatus: (String, String) -> Unit,
     onRefreshClaims: () -> Unit,
     onRefreshOverview: () -> Unit,
-    onInviteAdmin: (String, String) -> Unit,
-    onGrantAdminByEmail: (String) -> Unit,
-    onRevokeAdmin: (String, String) -> Unit,
-    onCancelInvite: (String, String) -> Unit
+    onGrantAdmin: (String, String, String) -> Unit,
+    onRevokeAdmin: (String, String) -> Unit
 ) {
     var tab by remember { mutableIntStateOf(0) }
     var searchBiz by remember { mutableStateOf("") }
     var filterPlan by remember { mutableStateOf("ALL") }
     var assignTarget by remember { mutableStateOf<Business?>(null) }
     var editingPlan by remember { mutableStateOf<SubscriptionPlan?>(null) }
-    var showInviteAdminDialog by remember { mutableStateOf(false) }
-    var grantEmailTarget by remember { mutableStateOf<String?>(null) }
+    var grantTarget by remember { mutableStateOf<UserProfile?>(null) }
     var revokeTarget by remember { mutableStateOf<PlatformAdminRecord?>(null) }
 
     val planPriceMap = remember(plans) { plans.associateBy { it.planCode } }
@@ -289,8 +283,8 @@ fun SuperAdminScreen(
                                 }) {
                                     Text(if (u.accountStatus == "ACTIVE") "Suspend" else "Enable")
                                 }
-                                if (!isAdmin && u.email.contains("@")) {
-                                    TextButton(onClick = { grantEmailTarget = u.email }) {
+                                if (authStatus.isBootstrapOwner && !isAdmin && u.email.contains("@")) {
+                                    TextButton(onClick = { grantTarget = u }) {
                                         Text("Grant Super Admin", color = Sky500)
                                     }
                                 }
@@ -304,76 +298,40 @@ fun SuperAdminScreen(
                 superAdminManagementSection(
                     currentUserUid = currentUserUid,
                     authStatus = authStatus,
-                    backendNotice = backendNotice,
                     platformAdmins = platformAdmins,
-                    adminInvites = adminInvites,
+                    allUsers = allUsers,
                     adminLogs = adminSecurityLogs,
                     onRefreshClaims = onRefreshClaims,
                     onRefreshOverview = onRefreshOverview,
-                    onOpenInviteDialog = { showInviteAdminDialog = true },
-                    onOpenGrantByEmailDialog = { email -> grantEmailTarget = email },
-                    onRequestRevoke = { admin -> revokeTarget = admin },
-                    onCancelInvite = onCancelInvite
+                    onRequestGrant = { user -> grantTarget = user },
+                    onRequestRevoke = { admin -> revokeTarget = admin }
                 )
             }
         }
     }
 
-    if (showInviteAdminDialog) {
-        var email by remember { mutableStateOf("") }
-        var note by remember { mutableStateOf("") }
+    grantTarget?.let { target ->
+        var uid by remember(target) { mutableStateOf(target.userId.ifBlank { target.id }) }
+        var email by remember(target) { mutableStateOf(target.email) }
+        var displayName by remember(target) { mutableStateOf(target.displayName) }
         AlertDialog(
-            onDismissRequest = { showInviteAdminDialog = false },
-            title = { Text("Invite Super Admin") },
+            onDismissRequest = { grantTarget = null },
+            title = { Text("Approve Super Admin") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Invitations are stored strictly in a Super Admin-only registry. Privileges take effect only after identity verification and explicit assignment.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Verified Google Email *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = note, onValueChange = { note = it }, label = { Text("Reason / Note") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("Confirm the user's Firebase UID and verified email. The target must already have signed in to LabelPro. Only the permanent Platform Owner can approve.", style = MaterialTheme.typography.bodySmall)
+                    OutlinedTextField(value = uid, onValueChange = { uid = it }, label = { Text("Firebase UID *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Verified email *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Display name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 }
             },
             confirmButton = {
-                Button(enabled = email.contains("@") && email.contains("."), onClick = {
-                    onInviteAdmin(email, note)
-                    showInviteAdminDialog = false
-                }) { Text("Send Invite") }
+                Button(enabled = uid.isNotBlank() && email.contains("@") && email.contains("."), onClick = {
+                    onGrantAdmin(uid.trim(), email.trim(), displayName.trim())
+                    grantTarget = null
+                }) { Text("Approve access") }
             },
-            dismissButton = { TextButton(onClick = { showInviteAdminDialog = false }) { Text("Cancel") } }
-        )
-    }
-
-    grantEmailTarget?.let { initialEmail ->
-        var email by remember(initialEmail) { mutableStateOf(initialEmail) }
-        AlertDialog(
-            onDismissRequest = { grantEmailTarget = null },
-            title = { Text("Grant Super Admin Access") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "This calls the grantSuperAdminAccess Cloud Function, which verifies the Firebase Auth account & verified email, assigns custom claim superAdmin: true, updates platformAdmins, notifies the user, and records an audit log.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = email,
-                        onValueChange = { email = it },
-                        label = { Text("Verified Firebase Email *") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                }
-            },
-            confirmButton = {
-                Button(enabled = email.contains("@") && email.contains("."), onClick = {
-                    onGrantAdminByEmail(email)
-                    grantEmailTarget = null
-                }) { Text("Confirm & Grant") }
-            },
-            dismissButton = { TextButton(onClick = { grantEmailTarget = null }) { Text("Cancel") } }
+            dismissButton = { TextButton(onClick = { grantTarget = null }) { Text("Cancel") } }
         )
     }
 
@@ -381,14 +339,12 @@ fun SuperAdminScreen(
         AlertDialog(
             onDismissRequest = { revokeTarget = null },
             title = { Text("Revoke Super Admin Access?") },
-            text = {
-                Text("This calls revokeSuperAdminAccess to strip superAdmin: true from '${admin.email}', set status to revoked, revoke all refresh tokens immediately, and log the action.")
-            },
+            text = { Text("This marks ${admin.email} as revoked in Firestore. Firestore Rules will deny future privileged reads/writes after the record update is observed. This Spark-compatible setup does not revoke Firebase refresh tokens, so ask the user to sign out.") },
             confirmButton = {
                 Button(onClick = {
                     onRevokeAdmin(admin.effectiveUid, admin.email)
                     revokeTarget = null
-                }) { Text("Revoke Access") }
+                }) { Text("Revoke access") }
             },
             dismissButton = { TextButton(onClick = { revokeTarget = null }) { Text("Cancel") } }
         )

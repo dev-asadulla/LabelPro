@@ -112,9 +112,7 @@ fun MainShell(
     val adminLogs by viewModel.adminAuditLogs.collectAsStateWithLifecycle()
     val adminSecurityLogs by viewModel.adminSecurityLogs.collectAsStateWithLifecycle()
     val adminPlatformAdmins by viewModel.adminPlatformAdmins.collectAsStateWithLifecycle()
-    val adminInvites by viewModel.adminInvites.collectAsStateWithLifecycle()
     val adminAuthStatus by viewModel.adminAuthStatus.collectAsStateWithLifecycle()
-    val adminBackendNotice by viewModel.adminBackendNotice.collectAsStateWithLifecycle()
     val userNotifications by viewModel.userNotifications.collectAsStateWithLifecycle()
 
     val strings = stringsFor(language)
@@ -410,12 +408,10 @@ fun MainShell(
                         AppDestination.SUPER_ADMIN -> SuperAdminScreen(
                             currentUserUid = viewModel.currentUserId,
                             authStatus = adminAuthStatus,
-                            backendNotice = adminBackendNotice,
                             allBusinesses = adminBusinesses,
                             allSubscriptions = adminSubs,
                             allUsers = adminUsers,
                             platformAdmins = adminPlatformAdmins,
-                            adminInvites = adminInvites,
                             plans = plans,
                             auditLogs = adminLogs,
                             adminSecurityLogs = adminSecurityLogs,
@@ -425,10 +421,8 @@ fun MainShell(
                             onSetUserStatus = viewModel::adminSetUserStatus,
                             onRefreshClaims = { viewModel.refreshAdminClaims(forceRefresh = true, showToast = true) },
                             onRefreshOverview = { viewModel.refreshAdminOverview() },
-                            onInviteAdmin = viewModel::adminInviteSuperAdmin,
-                            onGrantAdminByEmail = viewModel::adminGrantSuperAdminByEmail,
-                            onRevokeAdmin = viewModel::adminRevokeSuperAdmin,
-                            onCancelInvite = viewModel::adminCancelAdminInvite
+                            onGrantAdmin = viewModel::adminGrantSuperAdmin,
+                            onRevokeAdmin = viewModel::adminRevokeSuperAdmin
                         )
                     }
                     }
