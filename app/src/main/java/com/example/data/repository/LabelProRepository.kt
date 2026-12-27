@@ -49,6 +49,10 @@ class LabelProRepository(
         BusinessOperationsRepository(db, auth)
     }
 
+    val publicPages: PublicPagesAndTemplatesRepository by lazy {
+        PublicPagesAndTemplatesRepository(db, auth)
+    }
+
     companion object {
         private const val PLATFORM_OWNER_EMAIL = "ag.developer.co@gmail.com"
         fun currentPeriodKey(): String =
@@ -419,7 +423,9 @@ class LabelProRepository(
                     "instagramUrl" to business.instagramUrl.trim().take(240),
                     "youtubeUrl" to business.youtubeUrl.trim().take(240),
                     "tiktokUrl" to business.tiktokUrl.trim().take(240),
+                    "messengerUrl" to business.messengerUrl.trim().take(240),
                     "mapsUrl" to business.mapsUrl.trim().take(400),
+                    "tagline" to business.tagline.trim().take(160),
                     "description" to business.description.trim().take(600),
                     "taxId" to business.taxId.trim().take(80),
                     "logoDataUrl" to business.logoDataUrl.take(180000),
@@ -472,6 +478,13 @@ class LabelProRepository(
                 "mfgDate" to product.mfgDate.trim().take(32),
                 "expiryDate" to product.expiryDate.trim().take(32),
                 "variants" to product.variants.map { it.trim().take(40) }.filter { it.isNotBlank() }.take(40),
+                "publicProductEnabled" to product.publicProductEnabled,
+                "publicProductId" to product.publicProductId.trim().take(40),
+                "publishPrice" to product.publishPrice,
+                "publishAvailability" to product.publishAvailability,
+                "publishBatch" to product.publishBatch,
+                "publishMfgDate" to product.publishMfgDate,
+                "publishExpiryDate" to product.publishExpiryDate,
                 "memberUids" to business.memberUids.ifEmpty { listOf(business.ownerId) },
                 "updatedAt" to FieldValue.serverTimestamp()
             )

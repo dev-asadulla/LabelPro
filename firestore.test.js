@@ -10,6 +10,7 @@ let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const ALICE_UID = "alice_owner_1";
 const BOB_UID = "bob_other_2";
+const CHARLIE_UID = "charlie_outsider_3";
 const ADMIN_EMAIL = "ag.developer.co@gmail.com";
 const ADMIN_UID = "super_admin_1";
 
@@ -404,6 +405,9 @@ test("Admin SDK-only collections block ALL client writes; revoked admins lose ac
       summary: "Forged log",
       createdAt: pastDate(1000),
     })
+  );
+  await assertSucceeds(
+    aliceDb.collection("businesses").doc("biz_alice").set(validBusinessPayload(ALICE_UID))
   );
   await assertSucceeds(
     aliceDb.collection("auditLogs").doc("biz_log").set({
@@ -1828,7 +1832,7 @@ test("Suspended user is locked out of tenant operations while preserving own pro
   const SUSP_UID = "suspended_user_1";
   const NEW_UID = "brand_new_user_2";
   const suspDb = testEnv.authenticatedContext(SUSP_UID).firestore();
-  const newDb = testEnv.authenticatedContext(NEW_UID).firestore();
+  const newDb = testEnv.authenticatedContext(NEW_UID, { email: `${NEW_UID}@example.com` }).firestore();
   const adminDb = testEnv
     .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true, superAdmin: true })
     .firestore();
@@ -1911,3 +1915,293 @@ test("Suspended user is locked out of tenant operations while preserving own pro
   await assertSucceeds(suspDb.collection("subscriptionPlans").doc("FREE").get());
 });
 
+test("Invoice templates enforce tenant isolation and OWNER-only writes", async () => {
+  const ownerDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const staffDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const ts = pastDate(3000);
+
+  await assertSucceeds(
+    ownerDb.collection("businesses").doc("biz_tpl").set({
+      ...validBusinessPayload(ALICE_UID),
+      memberUids: [ALICE_UID, BOB_UID],
+      memberRoles: { [BOB_UID]: "MANAGER" },
+    })
+  );
+
+  const tplRef = ownerDb.collection("businesses").doc("biz_tpl").collection("invoiceTemplates").doc("tpl_1");
+  const payload = {
+    businessId: "biz_tpl",
+    ownerId: ALICE_UID,
+    memberUids: [ALICE_UID, BOB_UID],
+    name: "Premium Corporate",
+    isDefault: true,
+    layoutPreset: "PREMIUM_CORPORATE",
+    paperSize: "A4",
+    primaryColorHex: "#1E3A8A",
+    includeDynamicBusinessQr: true,
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  await assertSucceeds(tplRef.set(payload));
+  await assertSucceeds(staffDb.collection("businesses").doc("biz_tpl").collection("invoiceTemplates").doc("tpl_1").get());
+  await assertFails(outsiderDb.collection("businesses").doc("biz_tpl").collection("invoiceTemplates").doc("tpl_1").get());
+  await assertFails(
+    staffDb.collection("businesses").doc("biz_tpl").collection("invoiceTemplates").doc("tpl_1").update({ name: "Hijack", updatedAt: pastDate(500) })
+  );
+  await assertFails(staffDb.collection("businesses").doc("biz_tpl").collection("invoiceTemplates").doc("tpl_1").delete());
+  await assertSucceeds(tplRef.update({ name: "Corporate Updated", updatedAt: pastDate(400) }));
+});
+
+test("publicBusinesses enforces non-enumeration, strict allowlist, URL safety, and owner-only writes", async () => {
+  const ownerDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const managerDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(2000);
+  const pubId = "AbCdEfGhJkLmNpQrStUv23";
+
+  await assertSucceeds(
+    ownerDb.collection("businesses").doc("biz_pub").set({
+      ...validBusinessPayload(ALICE_UID),
+      memberUids: [ALICE_UID, BOB_UID],
+      memberRoles: { [BOB_UID]: "MANAGER" },
+    })
+  );
+  await assertSucceeds(
+    ownerDb.collection("businesses").doc("biz_pub").update({
+      publicProfileEnabled: true,
+      publicBusinessId: pubId,
+      publicBaseDomain: "https://example.web.app",
+      tagline: "Trusted retail",
+      updatedAt: pastDate(1500),
+    })
+  );
+
+  const pubPayload = {
+    publicBusinessId: pubId,
+    businessId: "biz_pub",
+    ownerId: ALICE_UID,
+    enabled: true,
+    name: "Alice Traders",
+    tagline: "Trusted retail",
+    website: "https://example.com",
+    facebookUrl: "https://facebook.com/alicetraders",
+    messengerUrl: "",
+    mapsUrl: "",
+    primaryHex: "#0EA5E9",
+    updatedAt: ts,
+  };
+
+  await assertSucceeds(ownerDb.collection("publicBusinesses").doc(pubId).set(pubPayload));
+  await assertFails(managerDb.collection("publicBusinesses").doc(pubId).update({ name: "Spoof", updatedAt: pastDate(1000) }));
+  await assertFails(ownerDb.collection("publicBusinesses").doc(pubId).set({ ...pubPayload, website: "javascript:alert(1)" }));
+  await assertFails(ownerDb.collection("publicBusinesses").doc(pubId).set({ ...pubPayload, memberUids: [ALICE_UID] }));
+  await assertSucceeds(unauthDb.collection("publicBusinesses").doc(pubId).get());
+  await assertFails(unauthDb.collection("publicBusinesses").get());
+  await assertFails(ownerDb.collection("publicBusinesses").get());
+
+  await assertSucceeds(ownerDb.collection("publicBusinesses").doc(pubId).update({ enabled: false, updatedAt: pastDate(900) }));
+  await assertFails(unauthDb.collection("publicBusinesses").doc(pubId).get());
+  await assertSucceeds(ownerDb.collection("publicBusinesses").doc(pubId).get());
+});
+
+test("publicProducts blocks private fields, list enumeration, cross-tenant writes, and disabled public reads", async () => {
+  const ownerDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const ts = pastDate(2000);
+  const pubProdId = "ZxCvBnMkJhGfDsAqWeRt56";
+
+  await assertSucceeds(ownerDb.collection("businesses").doc("biz_pp").set(validBusinessPayload(ALICE_UID)));
+
+  const pubProd = {
+    productPublicId: pubProdId,
+    businessPublicId: "AbCdEfGhJkLmNpQrStUv23",
+    businessId: "biz_pp",
+    ownerId: ALICE_UID,
+    enabled: true,
+    businessName: "Alice Store",
+    businessWebsite: "https://example.com",
+    businessFacebookUrl: "",
+    name: "Green Tea",
+    sku: "LP-000001",
+    sellingPrice: 250,
+    discountPercent: 0,
+    inStock: true,
+    showPrice: true,
+    showAvailability: true,
+    updatedAt: ts,
+  };
+
+  await assertFails(ownerDb.collection("publicProducts").doc(pubProdId).set({ ...pubProd, purchasePrice: 120 }));
+  await assertFails(ownerDb.collection("publicProducts").doc(pubProdId).set({ ...pubProd, stock: 99 }));
+  await assertFails(outsiderDb.collection("publicProducts").doc(pubProdId).set(pubProd));
+
+  await assertSucceeds(ownerDb.collection("publicProducts").doc(pubProdId).set(pubProd));
+  await assertSucceeds(unauthDb.collection("publicProducts").doc(pubProdId).get());
+  await assertFails(unauthDb.collection("publicProducts").get());
+
+  await assertSucceeds(ownerDb.collection("publicProducts").doc(pubProdId).update({ enabled: false, updatedAt: pastDate(900) }));
+  await assertFails(unauthDb.collection("publicProducts").doc(pubProdId).get());
+});
+
+test("Audit logs preserve Super Admin, Owner, and explicit auditLogViewerUids read-only access", async () => {
+  const VIEWER_UID = "audit_viewer_1";
+  const ownerDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const viewerDb = testEnv.authenticatedContext(VIEWER_UID).firestore();
+  const plainMemberDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true, superAdmin: true })
+    .firestore();
+  await seedPlatformAdmin(ADMIN_UID, ADMIN_EMAIL);
+
+  await assertSucceeds(
+    ownerDb.collection("businesses").doc("biz_audit").set({
+      ...validBusinessPayload(ALICE_UID),
+      memberUids: [ALICE_UID, VIEWER_UID, BOB_UID],
+      memberRoles: { [VIEWER_UID]: "VIEWER", [BOB_UID]: "MANAGER" },
+      auditLogViewerUids: [VIEWER_UID],
+    })
+  );
+
+  // Active owner creates a business audit log
+  await assertSucceeds(
+    ownerDb.collection("auditLogs").doc("log_biz_1").set({
+      actorUid: ALICE_UID,
+      actorEmail: "alice@apex.example",
+      businessId: "biz_audit",
+      action: "INVOICE_CREATED",
+      summary: "Created invoice #101",
+      createdAt: pastDate(1000),
+    })
+  );
+
+  // Owner, explicitly authorized viewer, and Super Admin can get/list
+  await assertSucceeds(ownerDb.collection("auditLogs").doc("log_biz_1").get());
+  await assertSucceeds(ownerDb.collection("auditLogs").where("businessId", "==", "biz_audit").get());
+  await assertSucceeds(viewerDb.collection("auditLogs").doc("log_biz_1").get());
+  await assertSucceeds(viewerDb.collection("auditLogs").where("businessId", "==", "biz_audit").get());
+  await assertSucceeds(adminDb.collection("auditLogs").doc("log_biz_1").get());
+  await assertSucceeds(adminDb.collection("auditLogs").get());
+
+  // Plain member NOT in auditLogViewerUids, outsider, and unauthenticated users are denied
+  await assertFails(plainMemberDb.collection("auditLogs").doc("log_biz_1").get());
+  await assertFails(plainMemberDb.collection("auditLogs").where("businessId", "==", "biz_audit").get());
+  await assertFails(outsiderDb.collection("auditLogs").doc("log_biz_1").get());
+  await assertFails(unauthDb.collection("auditLogs").doc("log_biz_1").get());
+
+  // Audit logs are immutable and cannot be forged with ADMIN_/SUPER_ADMIN_ prefixes
+  await assertFails(viewerDb.collection("auditLogs").doc("log_biz_1").update({ summary: "Tampered" }));
+  await assertFails(ownerDb.collection("auditLogs").doc("log_biz_1").delete());
+  await assertFails(
+    viewerDb.collection("auditLogs").doc("forged_admin").set({
+      actorUid: VIEWER_UID,
+      actorEmail: "viewer@apex.example",
+      businessId: "biz_audit",
+      action: "SUPER_ADMIN_GRANT",
+      summary: "Forged",
+      createdAt: pastDate(500),
+    })
+  );
+
+  // Non-member cannot create an audit log for a business they do not belong to
+  await assertFails(
+    outsiderDb.collection("auditLogs").doc("outsider_log").set({
+      actorUid: CHARLIE_UID,
+      actorEmail: "charlie@other.example",
+      businessId: "biz_audit",
+      action: "FAKE_EVENT",
+      summary: "Unauthorized",
+      createdAt: pastDate(500),
+    })
+  );
+
+  // Suspended business: owner can still view logs, authorized member cannot
+  await assertSucceeds(
+    adminDb.collection("businesses").doc("biz_audit").update({ status: "SUSPENDED", updatedAt: pastDate(400) })
+  );
+  await assertSucceeds(ownerDb.collection("auditLogs").doc("log_biz_1").get());
+  await assertFails(viewerDb.collection("auditLogs").doc("log_biz_1").get());
+  await assertSucceeds(adminDb.collection("auditLogs").doc("log_biz_1").get());
+});
+
+test("platformAdmins blocks all client-side grant/revoke writes including owner email and active Super Admin; requires both custom claim and active doc", async () => {
+  const TARGET_UID = "target_candidate_uid";
+  const CLAIMLESS_ADMIN_UID = "claimless_admin_uid";
+  const REVOKED_ADMIN_UID = "revoked_admin_uid";
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ownerEmailNoClaimDb = testEnv
+    .authenticatedContext("owner_email_no_claim", { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const claimlessAdminDb = testEnv
+    .authenticatedContext(CLAIMLESS_ADMIN_UID, { email: "claimless@example.com", email_verified: true })
+    .firestore();
+  const activeAdminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true, superAdmin: true })
+    .firestore();
+  const revokedAdminDb = testEnv
+    .authenticatedContext(REVOKED_ADMIN_UID, { email: "revoked2@example.com", email_verified: true, superAdmin: true })
+    .firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Simulate Admin SDK provisioning
+  await seedPlatformAdmin(ADMIN_UID, ADMIN_EMAIL);
+  await seedPlatformAdmin(CLAIMLESS_ADMIN_UID, "claimless@example.com", { isBootstrapOwner: false });
+  await seedPlatformAdmin(REVOKED_ADMIN_UID, "revoked2@example.com", { status: "revoked", isBootstrapOwner: false });
+
+  // Alice creates a business (business owner must not escalate to platform admin)
+  await assertSucceeds(aliceDb.collection("businesses").doc("biz_owner_check").set(validBusinessPayload(ALICE_UID)));
+
+  const grantPayload = {
+    uid: TARGET_UID,
+    userId: TARGET_UID,
+    email: "candidate@example.com",
+    role: "super_admin",
+    status: "active",
+    isBootstrapOwner: false,
+    createdAt: pastDate(1000),
+    updatedAt: pastDate(1000),
+  };
+
+  // Unauthenticated, regular user, and business owner cannot grant/update/delete platformAdmins
+  await assertFails(unauthDb.collection("platformAdmins").doc(TARGET_UID).set(grantPayload));
+  await assertFails(aliceDb.collection("platformAdmins").doc(ALICE_UID).set({ ...grantPayload, uid: ALICE_UID, userId: ALICE_UID }));
+  await assertFails(aliceDb.collection("platformAdmins").doc(ADMIN_UID).update({ status: "revoked" }));
+  await assertFails(aliceDb.collection("platformAdmins").doc(ADMIN_UID).delete());
+
+  // Verified permanent owner email WITHOUT superAdmin custom claim cannot grant, revoke, or list
+  await assertFails(ownerEmailNoClaimDb.collection("platformAdmins").doc(TARGET_UID).set(grantPayload));
+  await assertFails(ownerEmailNoClaimDb.collection("platformAdmins").doc(ADMIN_UID).update({ status: "revoked" }));
+  await assertFails(ownerEmailNoClaimDb.collection("platformAdmins").doc(ADMIN_UID).delete());
+  await assertFails(ownerEmailNoClaimDb.collection("platformAdmins").get());
+
+  // Active platformAdmins doc WITHOUT superAdmin custom claim is NOT treated as Super Admin
+  await assertFails(claimlessAdminDb.collection("platformAdmins").get());
+  await assertFails(claimlessAdminDb.collection("platformAdmins").doc(TARGET_UID).set(grantPayload));
+  await assertSucceeds(claimlessAdminDb.collection("platformAdmins").doc(CLAIMLESS_ADMIN_UID).get());
+
+  // Even a fully verified active Super Admin CANNOT perform client-side create/update/delete on platformAdmins
+  await assertFails(activeAdminDb.collection("platformAdmins").doc(TARGET_UID).set(grantPayload));
+  await assertFails(activeAdminDb.collection("platformAdmins").doc(CLAIMLESS_ADMIN_UID).update({ status: "revoked", updatedAt: pastDate(500) }));
+  await assertFails(activeAdminDb.collection("platformAdmins").doc(CLAIMLESS_ADMIN_UID).delete());
+
+  // Revoked Super Admin CANNOT reactivate self or list platformAdmins
+  await assertFails(revokedAdminDb.collection("platformAdmins").doc(REVOKED_ADMIN_UID).update({ status: "active", updatedAt: pastDate(500) }));
+  await assertFails(revokedAdminDb.collection("platformAdmins").get());
+  await assertSucceeds(revokedAdminDb.collection("platformAdmins").doc(REVOKED_ADMIN_UID).get());
+
+  // Authorized reads: active verified Super Admin can get/list; others can only get own doc
+  await assertSucceeds(activeAdminDb.collection("platformAdmins").get());
+  await assertSucceeds(activeAdminDb.collection("platformAdmins").doc(CLAIMLESS_ADMIN_UID).get());
+  await assertFails(aliceDb.collection("platformAdmins").doc(ADMIN_UID).get());
+
+  // Admin SDK revocation immediately removes platform admin privileges
+  await testEnv.withSecurityRulesDisabled(async (context) => {
+    await context.firestore().collection("platformAdmins").doc(ADMIN_UID).update({ status: "revoked" });
+  });
+  await assertFails(activeAdminDb.collection("platformAdmins").get());
+});

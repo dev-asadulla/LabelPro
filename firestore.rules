@@ -93,9 +93,16 @@ service cloud.firestore {
              isTenantMember(get(/databases/$(database)/documents/businesses/$(bizId)).data);
     }
 
+    function isActiveTenantData(biz) {
+      return biz.status == 'ACTIVE' && isTenantMember(biz);
+    }
+
     function isActiveBusinessMember(bizId) {
-      return isBusinessMember(bizId) &&
-             isBusinessActive(bizId);
+      return isActiveAccount() &&
+             bizId is string &&
+             bizId.size() > 0 &&
+             exists(/databases/$(database)/documents/businesses/$(bizId)) &&
+             isActiveTenantData(get(/databases/$(database)/documents/businesses/$(bizId)).data);
     }
 
     function canModifyMemberList() {
@@ -118,6 +125,159 @@ service cloud.firestore {
                data[key] is string &&
                data[key].size() <= maxLen
              );
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isSafeOptionalHttpUrl(data, key, maxLen) {
+      return !(key in data) ||
+             (
+               data[key] is string &&
+               data[key].size() <= maxLen &&
+               (data[key] == '' || data[key].matches('(?i)^https?://.*'))
+             );
+    }
+
+    function isOptionalHex(data, key) {
+      return !(key in data) ||
+             (
+               data[key] is string &&
+               data[key].size() <= 16 &&
+               (data[key] == '' || data[key].matches('^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$'))
+             );
+    }
+
+    function getBizData(bizId) {
+      return get(/databases/$(database)/documents/businesses/$(bizId)).data;
+    }
+
+    // Returns effective role strictly from businesses/{bizId}.ownerId and memberRoles[uid].
+    // Any missing, revoked, or forged 'OWNER' entry in memberRoles defaults to 'VIEWER'.
+    function roleOf(bizId) {
+      let biz = getBizData(bizId);
+      return biz.ownerId == request.auth.uid
+        ? 'OWNER'
+        : (
+            ('memberRoles' in biz &&
+             biz.memberRoles is map &&
+             request.auth.uid in biz.memberRoles &&
+             biz.memberRoles[request.auth.uid] in ['MANAGER', 'CASHIER', 'INVENTORY_STAFF', 'STAFF', 'VIEWER'])
+            ? biz.memberRoles[request.auth.uid]
+            : 'VIEWER'
+          );
+    }
+
+    function hasAnyRole(bizId, allowedRoles) {
+      return isActiveAccount() &&
+             bizId is string &&
+             bizId.size() > 0 &&
+             exists(/databases/$(database)/documents/businesses/$(bizId)) &&
+             hasAnyRoleOnBiz(get(/databases/$(database)/documents/businesses/$(bizId)).data, allowedRoles);
+    }
+
+    function hasAnyRoleOnBiz(biz, allowedRoles) {
+      return biz.status == 'ACTIVE' &&
+             isTenantMember(biz) &&
+             (
+               biz.ownerId == request.auth.uid
+                 ? 'OWNER'
+                 : (
+                     ('memberRoles' in biz &&
+                      biz.memberRoles is map &&
+                      request.auth.uid in biz.memberRoles &&
+                      biz.memberRoles[request.auth.uid] in ['MANAGER', 'CASHIER', 'INVENTORY_STAFF', 'STAFF', 'VIEWER'])
+                     ? biz.memberRoles[request.auth.uid]
+                     : 'VIEWER'
+                   )
+             ) in allowedRoles;
+    }
+
+    function isValidPublicPageConfig(cfg) {
+      return cfg is map &&
+             cfg.keys().hasOnly([
+               'whatsappDefaultMessage', 'primaryHex', 'secondaryHex', 'accentHex',
+               'showLogo', 'showTagline', 'showDescription', 'showAddress', 'showPhone',
+               'showWhatsapp', 'showEmail', 'showWebsite', 'showFacebook', 'showInstagram',
+               'showYoutube', 'showTiktok', 'showMessenger', 'showMaps',
+               'showProductPriceDefault', 'showProductAvailabilityDefault',
+               'showProductBatchDefault', 'showProductMfgDefault', 'showProductExpiryDefault'
+             ]) &&
+             isOptionalString(cfg, 'whatsappDefaultMessage', 300) &&
+             isOptionalHex(cfg, 'primaryHex') &&
+             isOptionalHex(cfg, 'secondaryHex') &&
+             isOptionalHex(cfg, 'accentHex') &&
+             isOptionalBool(cfg, 'showLogo') &&
+             isOptionalBool(cfg, 'showTagline') &&
+             isOptionalBool(cfg, 'showDescription') &&
+             isOptionalBool(cfg, 'showAddress') &&
+             isOptionalBool(cfg, 'showPhone') &&
+             isOptionalBool(cfg, 'showWhatsapp') &&
+             isOptionalBool(cfg, 'showEmail') &&
+             isOptionalBool(cfg, 'showWebsite') &&
+             isOptionalBool(cfg, 'showFacebook') &&
+             isOptionalBool(cfg, 'showInstagram') &&
+             isOptionalBool(cfg, 'showYoutube') &&
+             isOptionalBool(cfg, 'showTiktok') &&
+             isOptionalBool(cfg, 'showMessenger') &&
+             isOptionalBool(cfg, 'showMaps') &&
+             isOptionalBool(cfg, 'showProductPriceDefault') &&
+             isOptionalBool(cfg, 'showProductAvailabilityDefault') &&
+             isOptionalBool(cfg, 'showProductBatchDefault') &&
+             isOptionalBool(cfg, 'showProductMfgDefault') &&
+             isOptionalBool(cfg, 'showProductExpiryDefault');
+    }
+
+    function canUpdateProduct(bizId) {
+      let role = roleOf(bizId);
+      let changed = incoming().diff(existing()).affectedKeys();
+      return role in ['OWNER', 'MANAGER', 'INVENTORY_STAFF'] ||
+             (role == 'STAFF' && changed.hasOnly([
+               'name', 'sku', 'productCode', 'category', 'brand', 'description',
+               'imageDataUrl', 'barcode', 'barcodeFormat', 'isAutoBarcode', 'qrPayload',
+               'sellingPrice', 'discountPercent', 'stock', 'lowStockThreshold', 'unit',
+               'batchNumber', 'mfgDate', 'expiryDate', 'variants',
+               'publicProductEnabled', 'publicProductId', 'publishPrice',
+               'publishAvailability', 'publishBatch', 'publishMfgDate',
+               'publishExpiryDate', 'updatedAt'
+             ])) ||
+             (role == 'CASHIER' &&
+              changed.hasOnly(['stock', 'updatedAt']) &&
+              incoming().stock <= existing().stock);
+    }
+
+    function canCreateInventoryTx(bizId) {
+      let role = roleOf(bizId);
+      return role in ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF'] ||
+             (role == 'CASHIER' &&
+              incoming().type == 'SALE' &&
+              incoming().quantityDelta < 0);
+    }
+
+    function canUpdateInvoice(bizId) {
+      let role = roleOf(bizId);
+      let changed = incoming().diff(existing()).affectedKeys();
+      return existing().status != 'CANCELLED' &&
+             (
+               (existing().status == 'DRAFT' && incoming().status != 'CANCELLED' && role in ['OWNER', 'MANAGER', 'CASHIER', 'STAFF']) ||
+               (existing().status == 'DRAFT' && incoming().status == 'CANCELLED' && role in ['OWNER', 'MANAGER']) ||
+               (existing().status == 'COMPLETED' &&
+                incoming().status == 'COMPLETED' &&
+                role in ['OWNER', 'MANAGER', 'CASHIER', 'STAFF'] &&
+                changed.hasOnly(['paidAmount', 'dueAmount', 'paymentMethod', 'paymentStatus', 'updatedAt'])) ||
+               (existing().status == 'COMPLETED' &&
+                incoming().status == 'CANCELLED' &&
+                role in ['OWNER', 'MANAGER'] &&
+                changed.hasOnly(['status', 'cancelReason', 'cancelledBy', 'cancelledAt', 'updatedAt']))
+             );
+    }
+
+    function canUpdateDynamicQr(bizId) {
+      let role = roleOf(bizId);
+      let changed = incoming().diff(existing()).affectedKeys();
+      return role in ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF'] ||
+             (role == 'CASHIER' && changed.hasOnly(['scanCount', 'updatedAt']));
     }
 
     // =====================================================
@@ -199,6 +359,8 @@ service cloud.firestore {
              isOptionalString(data, 'youtubeUrl', 240) &&
              isOptionalString(data, 'tiktokUrl', 240) &&
              isOptionalString(data, 'mapsUrl', 400) &&
+             isOptionalString(data, 'tagline', 160) &&
+             isOptionalString(data, 'messengerUrl', 400) &&
              isOptionalString(data, 'description', 600) &&
              isOptionalString(data, 'taxId', 80) &&
              isOptionalString(data, 'logoDataUrl', 180000) &&
@@ -215,10 +377,16 @@ service cloud.firestore {
              isOptionalString(data, 'defaultTemplate', 60) &&
              (!('showBusinessInfoOnLabels' in data) || data.showBusinessInfoOnLabels is bool) &&
              (!('privateOwnerWorkspace' in data) || data.privateOwnerWorkspace is bool) &&
+             isOptionalBool(data, 'publicProfileEnabled') &&
+             isOptionalString(data, 'publicBusinessId', 64) &&
+             isSafeOptionalHttpUrl(data, 'publicBaseDomain', 240) &&
+             isOptionalBool(data, 'publicProductsEnabled') &&
+             (!('publicPageConfig' in data) || isValidPublicPageConfig(data.publicPageConfig)) &&
              data.status in ['ACTIVE', 'SUSPENDED'] &&
              data.planId in ['FREE', 'PRO', 'BUSINESS', 'ENTERPRISE'] &&
              isMemberListValid(data.memberUids) &&
              data.ownerId in data.memberUids &&
+             (!('memberRoles' in data) || (data.memberRoles is map && data.memberRoles.size() <= 50)) &&
              (
                !('auditLogViewerUids' in data) ||
                (
@@ -293,6 +461,13 @@ service cloud.firestore {
              isOptionalString(data, 'expiryDate', 32) &&
              (!('variants' in data) ||
                (data.variants is list && data.variants.size() <= 40)) &&
+             isOptionalBool(data, 'publicProductEnabled') &&
+             isOptionalString(data, 'publicProductId', 64) &&
+             isOptionalBool(data, 'publishPrice') &&
+             isOptionalBool(data, 'publishAvailability') &&
+             isOptionalBool(data, 'publishBatch') &&
+             isOptionalBool(data, 'publishMfgDate') &&
+             isOptionalBool(data, 'publishExpiryDate') &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -459,6 +634,7 @@ service cloud.firestore {
              data.paymentStatus in ['PAID', 'PARTIAL', 'UNPAID'] &&
              data.currency in ['BDT', 'USD', 'EUR', 'GBP', 'INR'] &&
              isOptionalString(data, 'notes', 500) &&
+             isOptionalString(data, 'invoiceTemplateId', 128) &&
              (!('loyaltyPointsAwarded' in data) ||
                (data.loyaltyPointsAwarded is int && data.loyaltyPointsAwarded >= 0)) &&
              (!('stockDeducted' in data) || data.stockDeducted is bool) &&
@@ -644,6 +820,141 @@ service cloud.firestore {
              data.summary.size() <= 300 &&
              isValidTimestamp(data.createdAt);
     }
+
+    function isValidInvoiceTemplate(data, bizId) {
+      return data.businessId == bizId &&
+             data.ownerId is string &&
+             data.ownerId.size() <= 128 &&
+             isMemberListValid(data.memberUids) &&
+             data.name is string &&
+             data.name.size() >= 1 &&
+             data.name.size() <= 80 &&
+             isOptionalBool(data, 'isDefault') &&
+             isOptionalString(data, 'layoutPreset', 40) &&
+             (!('paperSize' in data) || data.paperSize in ['A4', 'THERMAL_80MM', 'THERMAL_58MM']) &&
+             isOptionalHex(data, 'primaryColorHex') &&
+             isOptionalHex(data, 'secondaryColorHex') &&
+             isOptionalHex(data, 'headerBgHex') &&
+             isOptionalHex(data, 'tableHeaderBgHex') &&
+             isOptionalHex(data, 'tableRowBgHex') &&
+             isOptionalHex(data, 'textColorHex') &&
+             isOptionalHex(data, 'totalHighlightHex') &&
+             isOptionalHex(data, 'borderColorHex') &&
+             isOptionalHex(data, 'footerBgHex') &&
+             isOptionalString(data, 'titleFont', 32) &&
+             isOptionalString(data, 'businessNameFont', 32) &&
+             isOptionalString(data, 'bodyFont', 32) &&
+             isOptionalString(data, 'tableFont', 32) &&
+             isOptionalString(data, 'totalFont', 32) &&
+             isOptionalString(data, 'logoPlacement', 24) &&
+             isOptionalString(data, 'headerAlignment', 16) &&
+             isOptionalString(data, 'invoiceNumberPlacement', 24) &&
+             isOptionalString(data, 'tableStyle', 24) &&
+             isOptionalString(data, 'invoiceTitleText', 40) &&
+             isOptionalString(data, 'termsAndConditions', 800) &&
+             isOptionalString(data, 'thankYouMessage', 200) &&
+             isOptionalString(data, 'footerCustomText', 240) &&
+             isOptionalString(data, 'footerAlignment', 16) &&
+             isOptionalString(data, 'qrCaption', 80) &&
+             isOptionalBool(data, 'includeDynamicBusinessQr') &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPublicBusiness(data, publicId) {
+      return isValidId(publicId) &&
+             publicId.size() >= 16 &&
+             data.publicBusinessId == publicId &&
+             data.businessId is string && data.businessId.size() >= 1 && data.businessId.size() <= 128 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.enabled is bool &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.keys().hasOnly([
+               'publicBusinessId', 'businessId', 'ownerId', 'enabled', 'name',
+               'tagline', 'description', 'logoDataUrl', 'address', 'city', 'country',
+               'phone', 'whatsapp', 'whatsappDefaultMessage', 'email',
+               'website', 'facebookUrl', 'instagramUrl', 'youtubeUrl', 'tiktokUrl',
+               'messengerUrl', 'mapsUrl',
+               'primaryHex', 'secondaryHex', 'accentHex',
+               'showLogo', 'showTagline', 'showDescription', 'showAddress', 'showPhone',
+               'showWhatsapp', 'showEmail', 'showWebsite', 'showFacebook', 'showInstagram',
+               'showYoutube', 'showTiktok', 'showMessenger', 'showMaps', 'updatedAt'
+             ]) &&
+             isOptionalString(data, 'tagline', 160) &&
+             isOptionalString(data, 'description', 600) &&
+             isOptionalString(data, 'logoDataUrl', 180000) &&
+             isOptionalString(data, 'address', 300) &&
+             isOptionalString(data, 'city', 80) &&
+             isOptionalString(data, 'country', 80) &&
+             isOptionalString(data, 'phone', 40) &&
+             isOptionalString(data, 'whatsapp', 40) &&
+             isOptionalString(data, 'whatsappDefaultMessage', 300) &&
+             isOptionalString(data, 'email', 180) &&
+             isSafeOptionalHttpUrl(data, 'website', 400) &&
+             isSafeOptionalHttpUrl(data, 'facebookUrl', 400) &&
+             isSafeOptionalHttpUrl(data, 'instagramUrl', 400) &&
+             isSafeOptionalHttpUrl(data, 'youtubeUrl', 400) &&
+             isSafeOptionalHttpUrl(data, 'tiktokUrl', 400) &&
+             isSafeOptionalHttpUrl(data, 'messengerUrl', 400) &&
+             isSafeOptionalHttpUrl(data, 'mapsUrl', 400) &&
+             isOptionalHex(data, 'primaryHex') &&
+             isOptionalHex(data, 'secondaryHex') &&
+             isOptionalHex(data, 'accentHex') &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidPublicProduct(data, publicId) {
+      return isValidId(publicId) &&
+             publicId.size() >= 16 &&
+             data.productPublicId == publicId &&
+             data.businessId is string && data.businessId.size() >= 1 && data.businessId.size() <= 128 &&
+             data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.enabled is bool &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 160 &&
+             // Strict allowlist: purchasePrice, numeric stock, lowStockThreshold, memberUids, and memberRoles are forbidden.
+             data.keys().hasOnly([
+               'productPublicId', 'businessPublicId', 'businessId', 'ownerId', 'enabled',
+               'businessName', 'businessLogoDataUrl', 'businessPrimaryHex', 'businessAccentHex',
+               'businessPhone', 'businessWhatsapp', 'businessWebsite', 'businessFacebookUrl',
+               'whatsappOrderEnabled', 'name', 'description', 'imageDataUrl', 'sku', 'barcode',
+               'category', 'brand', 'variants', 'unit', 'currency',
+               'sellingPrice', 'discountPercent', 'inStock',
+               'batchNumber', 'mfgDate', 'expiryDate',
+               'showPrice', 'showAvailability', 'showBatch', 'showMfgDate', 'showExpiryDate',
+               'updatedAt'
+             ]) &&
+             isOptionalString(data, 'businessPublicId', 64) &&
+             isOptionalString(data, 'businessName', 120) &&
+             isOptionalString(data, 'businessLogoDataUrl', 180000) &&
+             isOptionalHex(data, 'businessPrimaryHex') &&
+             isOptionalHex(data, 'businessAccentHex') &&
+             isOptionalString(data, 'businessPhone', 40) &&
+             isOptionalString(data, 'businessWhatsapp', 40) &&
+             isSafeOptionalHttpUrl(data, 'businessWebsite', 400) &&
+             isSafeOptionalHttpUrl(data, 'businessFacebookUrl', 400) &&
+             isOptionalBool(data, 'whatsappOrderEnabled') &&
+             isOptionalString(data, 'description', 600) &&
+             isOptionalString(data, 'imageDataUrl', 180000) &&
+             isOptionalString(data, 'sku', 64) &&
+             isOptionalString(data, 'barcode', 64) &&
+             isOptionalString(data, 'category', 80) &&
+             isOptionalString(data, 'brand', 80) &&
+             (!('variants' in data) || (data.variants is list && data.variants.size() <= 40)) &&
+             isOptionalString(data, 'unit', 32) &&
+             isOptionalString(data, 'currency', 8) &&
+             (!('sellingPrice' in data) || (data.sellingPrice is number && data.sellingPrice >= 0)) &&
+             (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100)) &&
+             isOptionalBool(data, 'inStock') &&
+             isOptionalString(data, 'batchNumber', 64) &&
+             isOptionalString(data, 'mfgDate', 32) &&
+             isOptionalString(data, 'expiryDate', 32) &&
+             isOptionalBool(data, 'showPrice') &&
+             isOptionalBool(data, 'showAvailability') &&
+             isOptionalBool(data, 'showBatch') &&
+             isOptionalBool(data, 'showMfgDate') &&
+             isOptionalBool(data, 'showExpiryDate') &&
+             isValidTimestamp(data.updatedAt);
+    }
     // =====================================================
     // 5. PLATFORM ADMIN SECURITY
     // =====================================================
@@ -718,6 +1029,7 @@ service cloud.firestore {
                          isPlatformAdmin() ||
                          (
                            request.auth.uid == userId &&
+                           existing().accountStatus == 'ACTIVE' &&
                            incoming().accountStatus == existing().accountStatus &&
                            incoming().email == request.auth.token.email &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
@@ -743,6 +1055,7 @@ service cloud.firestore {
                             request.auth.uid == userId;
 
         allow update: if isSignedIn() &&
+                         isActiveAccount() &&
                          request.auth.uid == userId &&
                          incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
                          incoming().read is bool;
@@ -759,14 +1072,11 @@ service cloud.firestore {
 
       allow get: if isSignedIn() &&
                     isValidId(businessId) &&
-                    (isTenantMember(existing()) || isPlatformAdmin());
+                    ((isActiveAccount() && isTenantMember(existing())) || isPlatformAdmin());
 
       allow list: if isSignedIn() &&
                      (
-                       (
-                         resource.data.memberUids is list &&
-                         request.auth.uid in resource.data.memberUids
-                       ) ||
+                       (isActiveAccount() && request.auth.uid in resource.data.memberUids) ||
                        isPlatformAdmin()
                      );
 
@@ -813,6 +1123,8 @@ service cloud.firestore {
                          'youtubeUrl',
                          'tiktokUrl',
                          'mapsUrl',
+                         'tagline',
+                         'messengerUrl',
                          'description',
                          'taxId',
                          'logoDataUrl',
@@ -823,9 +1135,15 @@ service cloud.firestore {
                          'defaultTemplate',
                          'showBusinessInfoOnLabels',
                          'privateOwnerWorkspace',
+                         'publicProfileEnabled',
+                         'publicBusinessId',
+                         'publicBaseDomain',
+                         'publicProductsEnabled',
+                         'publicPageConfig',
                          'status',
                          'planId',
                          'memberUids',
+                         'memberRoles',
                          'auditLogViewerUids',
                          'createdAt',
                          'updatedAt'
@@ -835,12 +1153,11 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        isActiveAccount() &&
                        isValidId(businessId) &&
-                       isValidBusiness(incoming()) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
                        (
-                         isPlatformAdmin() ||
                          (
+                           existing().status == 'ACTIVE' &&
                            existing().ownerId == request.auth.uid &&
                            incoming().status == existing().status &&
                            incoming().planId == existing().planId &&
@@ -860,6 +1177,8 @@ service cloud.firestore {
                              'youtubeUrl',
                              'tiktokUrl',
                              'mapsUrl',
+                             'tagline',
+                             'messengerUrl',
                              'description',
                              'taxId',
                              'logoDataUrl',
@@ -869,12 +1188,20 @@ service cloud.firestore {
                              'defaultLabelHeightMm',
                              'defaultTemplate',
                              'showBusinessInfoOnLabels',
+                             'publicProfileEnabled',
+                             'publicBusinessId',
+                             'publicBaseDomain',
+                             'publicProductsEnabled',
+                             'publicPageConfig',
                              'memberUids',
+                             'memberRoles',
                              'auditLogViewerUids',
                              'updatedAt'
                            ])
-                         )
-                       );
+                         ) ||
+                         isPlatformAdmin()
+                       ) &&
+                       isValidBusiness(incoming());
 
       allow delete: if isPlatformAdmin() && isValidId(businessId);
 
@@ -971,11 +1298,11 @@ service cloud.firestore {
 
         allow create: if isSignedIn() &&
                          isValidId(productId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidProduct(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().ownerId in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId &&
+                         incoming().ownerId == getBizData(businessId).ownerId &&
                          incoming().keys().hasAll([
                            'businessId', 'ownerId', 'memberUids', 'name', 'sku',
                            'barcode', 'barcodeFormat', 'purchasePrice', 'sellingPrice',
@@ -988,30 +1315,36 @@ service cloud.firestore {
                            'imageDataUrl', 'barcode', 'barcodeFormat', 'isAutoBarcode',
                            'qrPayload', 'purchasePrice', 'sellingPrice', 'discountPercent',
                            'stock', 'lowStockThreshold', 'unit', 'batchNumber',
-                           'mfgDate', 'expiryDate', 'variants', 'createdAt', 'updatedAt'
+                           'mfgDate', 'expiryDate', 'variants',
+                           'publicProductEnabled', 'publicProductId', 'publishPrice',
+                           'publishAvailability', 'publishBatch', 'publishMfgDate',
+                           'publishExpiryDate', 'createdAt', 'updatedAt'
                          ]);
 
         allow update: if isSignedIn() &&
                          isValidId(productId) &&
-                         isBusinessMember(businessId) &&
-                         isValidProduct(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
                          isTenantMember(existing()) &&
                          canModifyMemberList() &&
+                         isActiveBusinessMember(businessId) &&
+                         canUpdateProduct(businessId) &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'name', 'sku', 'productCode', 'category', 'brand',
                            'description', 'imageDataUrl', 'barcode', 'barcodeFormat',
                            'isAutoBarcode', 'qrPayload', 'purchasePrice', 'sellingPrice',
                            'discountPercent', 'stock', 'lowStockThreshold', 'unit',
                            'batchNumber', 'mfgDate', 'expiryDate', 'variants',
-                           'memberUids', 'updatedAt'
-                         ]);
+                           'publicProductEnabled', 'publicProductId', 'publishPrice',
+                           'publishAvailability', 'publishBatch', 'publishMfgDate',
+                           'publishExpiryDate', 'memberUids', 'updatedAt'
+                         ]) &&
+                         isValidProduct(incoming(), businessId);
 
         allow delete: if isSignedIn() &&
                          isValidId(productId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isTenantMember(existing());
       }
 
@@ -1026,25 +1359,58 @@ service cloud.firestore {
 
         allow create: if isSignedIn() &&
                          isValidId(templateId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidTemplate(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().ownerId in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId == getBizData(businessId).ownerId;
 
         allow update: if isSignedIn() &&
                          isValidId(templateId) &&
-                         isBusinessMember(businessId) &&
-                         isValidTemplate(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
                          isTenantMember(existing()) &&
-                         canModifyMemberList();
+                         canModifyMemberList() &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
+                         isValidTemplate(incoming(), businessId);
 
         allow delete: if isSignedIn() &&
                          isValidId(templateId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
+                         isTenantMember(existing());
+      }
+
+      // Invoice Customization Templates (OWNER writes only; tenant members can read)
+      match /invoiceTemplates/{templateId} {
+        allow get: if isSignedIn() &&
+                      isValidId(templateId) &&
+                      ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+
+        allow list: if isSignedIn() &&
+                       ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
+
+        allow create: if isSignedIn() &&
+                         isValidId(templateId) &&
+                         hasAnyRole(businessId, ['OWNER']) &&
+                         isValidInvoiceTemplate(incoming(), businessId) &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().ownerId in incoming().memberUids &&
+                         incoming().ownerId == getBizData(businessId).ownerId;
+
+        allow update: if isSignedIn() &&
+                         isValidId(templateId) &&
+                         incoming().businessId == existing().businessId &&
+                         incoming().ownerId == existing().ownerId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isTenantMember(existing()) &&
+                         canModifyMemberList() &&
+                         hasAnyRole(businessId, ['OWNER']) &&
+                         isValidInvoiceTemplate(incoming(), businessId);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(templateId) &&
+                         hasAnyRole(businessId, ['OWNER']) &&
                          isTenantMember(existing());
       }
 
@@ -1059,12 +1425,12 @@ service cloud.firestore {
 
         allow create: if isSignedIn() &&
                          isValidId(recordId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidBillingRecord(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().ownerId in incoming().memberUids &&
                          incoming().createdBy == request.auth.uid &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId == getBizData(businessId).ownerId;
 
         allow update: if false;
         allow delete: if isPlatformAdmin() && isValidId(recordId);
@@ -1081,12 +1447,13 @@ service cloud.firestore {
 
         allow create: if isSignedIn() &&
                          isValidId(txId) &&
-                         isBusinessMember(businessId) &&
+                         isActiveBusinessMember(businessId) &&
+                         canCreateInventoryTx(businessId) &&
                          isValidInventoryTx(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().ownerId in incoming().memberUids &&
                          incoming().createdBy == request.auth.uid &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId == getBizData(businessId).ownerId;
 
         allow update, delete: if false;
       }
@@ -1095,22 +1462,28 @@ service cloud.firestore {
       match /usageCounters/{periodId} {
         allow get: if isSignedIn() &&
                       isValidId(periodId) &&
-                      ((isBusinessMember(businessId) && isTenantMember(existing())) || isPlatformAdmin());
+                      (
+                        isPlatformAdmin() ||
+                        (
+                          isBusinessMember(businessId) &&
+                          (resource == null || isTenantMember(existing()))
+                        )
+                      );
 
         allow list: if isSignedIn() &&
                        ((isBusinessMember(businessId) && request.auth.uid in resource.data.memberUids) || isPlatformAdmin());
 
         allow create: if isSignedIn() &&
                          isValidId(periodId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidUsageCounter(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().ownerId in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId == getBizData(businessId).ownerId;
 
         allow update: if isSignedIn() &&
                          isValidId(periodId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidUsageCounter(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
@@ -1135,47 +1508,28 @@ service cloud.firestore {
 
         allow create: if isSignedIn() &&
                          isValidId(invoiceId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'STAFF']) &&
                          isValidInvoice(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().ownerId in incoming().memberUids &&
                          incoming().createdBy == request.auth.uid &&
                          incoming().status in ['DRAFT', 'COMPLETED'] &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId == getBizData(businessId).ownerId;
 
         allow update: if isSignedIn() &&
                          isValidId(invoiceId) &&
-                         isBusinessMember(businessId) &&
+                         isActiveBusinessMember(businessId) &&
                          isValidInvoice(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
                          isTenantMember(existing()) &&
                          canModifyMemberList() &&
-                         existing().status != 'CANCELLED' &&
-                         (
-                           existing().status == 'DRAFT' ||
-                           (
-                             existing().status == 'COMPLETED' &&
-                             incoming().status == 'COMPLETED' &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'paidAmount', 'dueAmount', 'paymentMethod',
-                               'paymentStatus', 'updatedAt'
-                             ])
-                           ) ||
-                           (
-                             existing().status == 'COMPLETED' &&
-                             incoming().status == 'CANCELLED' &&
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'status', 'cancelReason', 'cancelledBy',
-                               'cancelledAt', 'updatedAt'
-                             ])
-                           )
-                         );
+                         canUpdateInvoice(businessId);
 
         allow delete: if isSignedIn() &&
                          isValidId(invoiceId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER']) &&
                          isTenantMember(existing()) &&
                          existing().status == 'DRAFT';
       }
@@ -1190,15 +1544,15 @@ service cloud.firestore {
 
         allow create: if isSignedIn() &&
                          isValidId(customerId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'STAFF']) &&
                          isValidCustomer(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().ownerId in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId == getBizData(businessId).ownerId;
 
         allow update: if isSignedIn() &&
                          isValidId(customerId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'CASHIER', 'STAFF']) &&
                          isValidCustomer(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
@@ -1208,7 +1562,7 @@ service cloud.firestore {
 
         allow delete: if isSignedIn() &&
                          isValidId(customerId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER']) &&
                          isTenantMember(existing());
       }
 
@@ -1223,15 +1577,15 @@ service cloud.firestore {
 
         allow create: if isSignedIn() &&
                          isValidId(supplierId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidSupplier(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().ownerId in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId == getBizData(businessId).ownerId;
 
         allow update: if isSignedIn() &&
                          isValidId(supplierId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidSupplier(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
@@ -1241,7 +1595,7 @@ service cloud.firestore {
 
         allow delete: if isSignedIn() &&
                          isValidId(supplierId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isTenantMember(existing());
       }
 
@@ -1256,12 +1610,12 @@ service cloud.firestore {
 
         allow create: if isSignedIn() &&
                          isValidId(purchaseId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidPurchase(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().ownerId in incoming().memberUids &&
                          incoming().createdBy == request.auth.uid &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId == getBizData(businessId).ownerId;
 
         allow update, delete: if false;
       }
@@ -1277,28 +1631,29 @@ service cloud.firestore {
 
         allow create: if isSignedIn() &&
                          isValidId(qrId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
                          isValidDynamicQr(incoming(), businessId) &&
                          request.auth.uid in incoming().memberUids &&
                          incoming().ownerId in incoming().memberUids &&
-                         incoming().ownerId == get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId;
+                         incoming().ownerId == getBizData(businessId).ownerId;
 
         allow update: if isSignedIn() &&
                          isValidId(qrId) &&
-                         isBusinessMember(businessId) &&
+                         isActiveBusinessMember(businessId) &&
                          isValidDynamicQr(incoming(), businessId) &&
                          incoming().businessId == existing().businessId &&
                          incoming().ownerId == existing().ownerId &&
                          incoming().createdAt == existing().createdAt &&
                          isTenantMember(existing()) &&
                          canModifyMemberList() &&
+                         canUpdateDynamicQr(businessId) &&
                          (!('scanCount' in existing()) ||
                           !('scanCount' in incoming()) ||
                           incoming().scanCount >= existing().scanCount);
 
         allow delete: if isSignedIn() &&
                          isValidId(qrId) &&
-                         isBusinessMember(businessId) &&
+                         hasAnyRole(businessId, ['OWNER', 'MANAGER']) &&
                          isTenantMember(existing());
       }
     } // End of /businesses/{businessId}
@@ -1309,7 +1664,7 @@ service cloud.firestore {
     // =====================================================
 
     match /subscriptionPlans/{planId} {
-      allow get, list: if isSignedIn();
+      allow get, list: if isSignedIn() && isActiveAccount();
 
       allow create, update: if isPlatformAdmin() &&
                                isValidId(planId) &&
@@ -1327,8 +1682,11 @@ service cloud.firestore {
       allow get: if isSignedIn() &&
                     isValidId(businessId) &&
                     (
-                      (isBusinessMember(businessId) && isTenantMember(existing())) ||
-                      isPlatformAdmin()
+                      isPlatformAdmin() ||
+                      (
+                        isBusinessMember(businessId) &&
+                        (resource == null || isTenantMember(existing()))
+                      )
                     );
 
       allow list: if isSignedIn() &&
@@ -1346,8 +1704,9 @@ service cloud.firestore {
                        (
                          isPlatformAdmin() ||
                          (
-                           exists(/databases/$(database)/documents/businesses/$(businessId)) &&
-                           get(/databases/$(database)/documents/businesses/$(businessId)).data.ownerId == request.auth.uid &&
+                           isActiveAccount() &&
+                           isBusinessActive(businessId) &&
+                           getBizData(businessId).ownerId == request.auth.uid &&
                            incoming().ownerId == request.auth.uid &&
                            incoming().ownerId in incoming().memberUids &&
                            incoming().planId == 'FREE' &&
@@ -1389,6 +1748,58 @@ service cloud.firestore {
 
       // Audit logs must never be edited or deleted by clients.
       allow update, delete: if false;
+    }
+
+    // =====================================================
+    // PUBLIC BUSINESS PROFILE PROJECTIONS (SPARK-FREE)
+    // =====================================================
+
+    match /publicBusinesses/{publicId} {
+      allow get: if (resource != null && resource.data.enabled == true) ||
+                    (isSignedIn() && (isPlatformAdmin() ||
+                     (isActiveAccount() && resource != null && resource.data.ownerId == request.auth.uid)));
+      allow list: if false;
+      allow create, update: if isSignedIn() &&
+                               isActiveAccount() &&
+                               isValidPublicBusiness(incoming(), publicId) &&
+                               incoming().ownerId == request.auth.uid &&
+                               exists(/databases/$(database)/documents/businesses/$(incoming().businessId)) &&
+                               getBizData(incoming().businessId).status == 'ACTIVE' &&
+                               getBizData(incoming().businessId).ownerId == request.auth.uid &&
+                               (resource == null || (
+                                 incoming().businessId == existing().businessId &&
+                                 incoming().ownerId == existing().ownerId
+                               ));
+      allow delete: if isSignedIn() && (
+                       isPlatformAdmin() ||
+                       (isActiveAccount() &&
+                        existing().ownerId == request.auth.uid &&
+                        exists(/databases/$(database)/documents/businesses/$(existing().businessId)) &&
+                        getBizData(existing().businessId).status == 'ACTIVE')
+                     );
+    }
+
+    // =====================================================
+    // PUBLIC PRODUCT QR PROJECTIONS (SPARK-FREE)
+    // =====================================================
+
+    match /publicProducts/{publicId} {
+      allow get: if (resource != null && resource.data.enabled == true) ||
+                    (isSignedIn() && (isPlatformAdmin() ||
+                     (resource != null && isBusinessMember(resource.data.businessId))));
+      allow list: if false;
+      allow create, update: if isSignedIn() &&
+                               isValidPublicProduct(incoming(), publicId) &&
+                               hasAnyRole(incoming().businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF']) &&
+                               incoming().ownerId == getBizData(incoming().businessId).ownerId &&
+                               (resource == null || (
+                                 incoming().businessId == existing().businessId &&
+                                 incoming().ownerId == existing().ownerId
+                               ));
+      allow delete: if isSignedIn() && (
+                       isPlatformAdmin() ||
+                       hasAnyRole(existing().businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF'])
+                     );
     }
 
   } // End of match /databases/{database}/documents

@@ -146,6 +146,7 @@ class BusinessOperationsRepository(
             "paymentStatus" to totals.paymentStatus.name,
             "currency" to business.currency,
             "notes" to invoice.notes.trim().take(500),
+            "invoiceTemplateId" to invoice.invoiceTemplateId.trim().take(128),
             "loyaltyPointsAwarded" to points,
             "stockDeducted" to stockDeducted,
             "cancelReason" to invoice.cancelReason.trim().take(240),

@@ -68,6 +68,8 @@ import com.example.core.BillingEngine
 import com.example.core.CurrencyFormatter
 import com.example.core.InvoicePdfEngine
 import com.example.core.PdfEngine
+import com.example.core.QrPayloadEngine
+import com.example.core.BarcodeEngine
 import com.example.data.model.Business
 import com.example.data.model.BusinessRole
 import com.example.data.model.Customer
@@ -75,6 +77,7 @@ import com.example.data.model.Invoice
 import com.example.data.model.InvoiceDiscountType
 import com.example.data.model.InvoiceLineItem
 import com.example.data.model.InvoiceStatus
+import com.example.data.model.InvoiceTemplate
 import com.example.data.model.PaymentMethod
 import com.example.data.model.Product
 import com.example.ui.components.BarcodeScannerDialog
@@ -95,6 +98,7 @@ fun BillingScreen(
     products: List<Product>,
     customers: List<Customer>,
     invoices: List<Invoice>,
+    invoiceTemplates: List<InvoiceTemplate> = emptyList(),
     currentRole: BusinessRole,
     isSubmitting: Boolean,
     strings: AppStrings,
@@ -104,10 +108,35 @@ fun BillingScreen(
     onDeleteDraft: (String) -> Unit,
     onRecordPayment: (String, Double, String) -> Unit,
     onCancelInvoice: (Invoice, String) -> Unit,
+    onOpenInvoiceCustomizer: () -> Unit = {},
     onMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     var activeTab by remember { mutableIntStateOf(0) }
+    var selectedTemplateId by remember { mutableStateOf("") }
+    val activeTemplate = remember(invoiceTemplates, selectedTemplateId) {
+        invoiceTemplates.firstOrNull { it.id == selectedTemplateId }
+            ?: invoiceTemplates.firstOrNull { it.isDefault }
+            ?: invoiceTemplates.firstOrNull()
+            ?: InvoiceTemplate()
+    }
+    fun exportInvoiceFile(inv: Invoice): java.io.File {
+        val invTemplate = inv.invoiceTemplateId
+            .takeIf { it.isNotBlank() }
+            ?.let { id -> invoiceTemplates.firstOrNull { it.id == id } }
+            ?: activeTemplate
+        return InvoicePdfEngine.generateInvoicePdf(
+            context = context,
+            business = business,
+            invoice = inv,
+            businessLogo = decodeDataUrlBitmap(business.logoDataUrl),
+            template = invTemplate,
+            dynamicQrBitmap = if (invTemplate.includeDynamicBusinessQr) {
+                val url = QrPayloadEngine.buildPublicBusinessUrl(business.publicBaseDomain, business.publicBusinessId, business.id)
+                BarcodeEngine.renderQrBitmap(url, sizePx = 320)
+            } else null
+        )
+    }
     val canCreate = BillingEngine.RolePermissions.canCreateInvoice(currentRole)
     val canCancel = BillingEngine.RolePermissions.canCancelInvoice(currentRole)
 
@@ -244,6 +273,29 @@ fun BillingScreen(
                 onClick = { activeTab = 1 },
                 text = { Text("Invoices (${invoices.size})") }
             )
+        }
+
+        // Compact invoice template bar & Customize shortcut
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedButton(onClick = onOpenInvoiceCustomizer) {
+                Text("Customize Invoice")
+            }
+            if (invoiceTemplates.isNotEmpty()) {
+                invoiceTemplates.forEach { tpl ->
+                    FilterChip(
+                        selected = activeTemplate.id == tpl.id,
+                        onClick = { selectedTemplateId = tpl.id },
+                        label = { Text(if (tpl.isDefault) "${tpl.name} ★" else tpl.name) }
+                    )
+                }
+            }
         }
 
         if (activeTab == 0) {
@@ -578,7 +630,7 @@ fun BillingScreen(
                                                 notes = notes,
                                                 createdBy = currentUserId,
                                                 status = InvoiceStatus.DRAFT.name
-                                            )
+                                            ).copy(invoiceTemplateId = activeTemplate.id)
                                             onSaveDraft(inv) {
                                                 resetCart()
                                                 activeTab = 1
@@ -621,7 +673,7 @@ fun BillingScreen(
                                                 notes = notes,
                                                 createdBy = currentUserId,
                                                 status = InvoiceStatus.COMPLETED.name
-                                            )
+                                            ).copy(invoiceTemplateId = activeTemplate.id)
                                             onCompleteInvoice(inv) {
                                                 resetCart()
                                                 activeTab = 1
@@ -746,13 +798,13 @@ fun BillingScreen(
                                         }
                                     }
                                     IconButton(onClick = {
-                                        val file = InvoicePdfEngine.generateInvoicePdf(context, business, inv, decodeDataUrlBitmap(business.logoDataUrl))
+                                        val file = exportInvoiceFile(inv)
                                         PdfEngine.sharePdf(context, file)
                                     }) {
                                         Icon(Icons.Default.PictureAsPdf, contentDescription = "Download invoice PDF", modifier = Modifier.size(20.dp))
                                     }
                                     IconButton(onClick = {
-                                        val file = InvoicePdfEngine.generateInvoicePdf(context, business, inv, decodeDataUrlBitmap(business.logoDataUrl))
+                                        val file = exportInvoiceFile(inv)
                                         PdfEngine.printPdf(context, file, inv.invoiceNumber)
                                     }) {
                                         Icon(Icons.Default.Print, contentDescription = "Print invoice", modifier = Modifier.size(20.dp))
@@ -833,11 +885,11 @@ fun BillingScreen(
         InvoiceDetailDialog(
             invoice = inv,
             onDownloadPdf = {
-                val file = InvoicePdfEngine.generateInvoicePdf(context, business, inv, decodeDataUrlBitmap(business.logoDataUrl))
+                val file = exportInvoiceFile(inv)
                 PdfEngine.sharePdf(context, file)
             },
             onPrint = {
-                val file = InvoicePdfEngine.generateInvoicePdf(context, business, inv, decodeDataUrlBitmap(business.logoDataUrl))
+                val file = exportInvoiceFile(inv)
                 PdfEngine.printPdf(context, file, inv.invoiceNumber)
             },
             onDismiss = { detailInvoice = null }

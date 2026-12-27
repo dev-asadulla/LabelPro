@@ -311,42 +311,54 @@ fun SuperAdminScreen(
     }
 
     grantTarget?.let { target ->
-        var uid by remember(target) { mutableStateOf(target.userId.ifBlank { target.id }) }
-        var email by remember(target) { mutableStateOf(target.email) }
-        var displayName by remember(target) { mutableStateOf(target.displayName) }
+        val uid = target.userId.ifBlank { target.id }
         AlertDialog(
             onDismissRequest = { grantTarget = null },
-            title = { Text("Approve Super Admin") },
+            title = { Text("Admin SDK Required to Grant") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Confirm the user's Firebase UID and verified email. The target must already have signed in to LabelPro. Only the permanent Platform Owner can approve.", style = MaterialTheme.typography.bodySmall)
-                    OutlinedTextField(value = uid, onValueChange = { uid = it }, label = { Text("Firebase UID *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Verified email *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = displayName, onValueChange = { displayName = it }, label = { Text("Display name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text(
+                        "Direct Android writes to platformAdmins are intentionally blocked by Firestore Security Rules. Granting Super Admin access also requires setting the 'superAdmin: true' Firebase Auth custom claim via Admin SDK.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text("Target UID: $uid", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    Text("Target Email: ${target.email}", style = MaterialTheme.typography.bodySmall)
+                    Text("Display Name: ${target.displayName.ifBlank { target.email }}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Spark Free: manage primary owner bootstrap locally with functions/scripts/bootstrap-super-admin.ts. Blaze (optional): deploy grantSuperAdminAccess in functions/src/index.ts.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             },
             confirmButton = {
-                Button(enabled = uid.isNotBlank() && email.contains("@") && email.contains("."), onClick = {
-                    onGrantAdmin(uid.trim(), email.trim(), displayName.trim())
-                    grantTarget = null
-                }) { Text("Approve access") }
-            },
-            dismissButton = { TextButton(onClick = { grantTarget = null }) { Text("Cancel") } }
+                Button(onClick = { grantTarget = null }) { Text("Close") }
+            }
         )
     }
 
     revokeTarget?.let { admin ->
         AlertDialog(
             onDismissRequest = { revokeTarget = null },
-            title = { Text("Revoke Super Admin Access?") },
-            text = { Text("This marks ${admin.email} as revoked in Firestore. Firestore Rules will deny future privileged reads/writes after the record update is observed. This Spark-compatible setup does not revoke Firebase refresh tokens, so ask the user to sign out.") },
-            confirmButton = {
-                Button(onClick = {
-                    onRevokeAdmin(admin.effectiveUid, admin.email)
-                    revokeTarget = null
-                }) { Text("Revoke access") }
+            title = { Text("Admin SDK Required to Revoke") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Direct Android writes to platformAdmins are intentionally blocked by Firestore Security Rules. Secure revocation must mark platformAdmins/${admin.effectiveUid} as revoked, strip the 'superAdmin' custom claim, and revoke refresh tokens via Admin SDK.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Text("Target UID: ${admin.effectiveUid}", style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.SemiBold)
+                    Text("Target Email: ${admin.email}", style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Blaze (optional): deploy revokeSuperAdminAccess in functions/src/index.ts. On Spark Free, run a trusted local Admin SDK command using your service account credentials.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
             },
-            dismissButton = { TextButton(onClick = { revokeTarget = null }) { Text("Cancel") } }
+            confirmButton = {
+                Button(onClick = { revokeTarget = null }) { Text("Close") }
+            }
         )
     }
 

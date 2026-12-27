@@ -69,7 +69,7 @@ internal fun LazyListScope.superAdminManagementSection(
                     Spacer(Modifier.width(8.dp))
                     Column(Modifier.weight(1f)) {
                         Text("Super Admin Management", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text("Spark Free • Firestore Rules authorization", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Admin SDK–managed access • Client writes blocked", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     StatusPill(if (authStatus.isAuthorized) "VERIFIED" else "LOCKED", if (authStatus.isAuthorized) Emerald600 else Crimson600)
                 }
@@ -91,12 +91,17 @@ internal fun LazyListScope.superAdminManagementSection(
     item {
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(14.dp), color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f)) {
             Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("UID-based approval", fontWeight = FontWeight.Bold)
+                Text("Admin SDK–only privilege changes", fontWeight = FontWeight.Bold)
                 Text(
-                    "The permanent Platform Owner (ag.developer.co@gmail.com) approves an existing LabelPro user by UID. The target must sign in first and verify the same email shown in their profile. No email lookup, invitations, custom claims, Cloud Functions, or token-revocation service is used.",
+                    "Super Admin access requires both a verified 'superAdmin: true' Auth custom claim and an active platformAdmins/{uid} document. Firestore Security Rules intentionally block all client-side writes to platformAdmins to prevent privilege escalation.",
                     style = MaterialTheme.typography.bodySmall
                 )
-                if (!authStatus.isBootstrapOwner) Text("Only the permanent Platform Owner can grant or revoke administrator records.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(
+                    "Spark Free: use the trusted Admin SDK script (functions/scripts/bootstrap-super-admin.ts) for initial owner setup. Blaze (optional): deploy functions/src/index.ts to enable in-app grant/revoke Cloud Functions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (!authStatus.isBootstrapOwner) Text("Only trusted Firebase Admin SDK tooling can grant or revoke Super Admin access.", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }
@@ -122,7 +127,7 @@ internal fun LazyListScope.superAdminManagementSection(
                     }
                     if (authStatus.isBootstrapOwner && admin.isActive && !admin.isBootstrapOwner && !isSelf) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = { onRequestRevoke(admin) }) { Text("Revoke access", color = Crimson600) }
+                            TextButton(onClick = { onRequestRevoke(admin) }) { Text("Revoke instructions", color = Crimson600) }
                         }
                     }
                 }
@@ -141,7 +146,7 @@ internal fun LazyListScope.superAdminManagementSection(
                         Text(user.email, style = MaterialTheme.typography.bodySmall)
                         Text("UID: ${user.userId}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Button(onClick = { onRequestGrant(user) }) { Text("Review") }
+                    OutlinedButton(onClick = { onRequestGrant(user) }) { Text("View details") }
                 }
             }
         }

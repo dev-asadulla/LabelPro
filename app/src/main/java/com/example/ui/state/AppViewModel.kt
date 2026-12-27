@@ -16,6 +16,7 @@ import com.example.data.model.Customer
 import com.example.data.model.DynamicQrRecord
 import com.example.data.model.InventoryTransaction
 import com.example.data.model.Invoice
+import com.example.data.model.InvoiceTemplate
 import com.example.data.model.LabelTemplate
 import com.example.data.model.PlatformAdminRecord
 import com.example.data.model.Product
@@ -60,6 +61,8 @@ enum class AppDestination {
     TEAM,
     SUBSCRIPTION,
     SETTINGS,
+    INVOICE_CUSTOMIZER,
+    PUBLIC_PROFILE_SETTINGS,
     SUPER_ADMIN
 }
 
@@ -150,6 +153,11 @@ class AppViewModel(
     val templates: StateFlow<List<LabelTemplate>> = activeBusiness.flatMapLatest { biz ->
         if (biz == null || biz.id.isBlank()) flowOf(emptyList())
         else safeFlow(repo.observeTemplates(biz.id, currentUserId), emptyList(), "Templates")
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    val invoiceTemplates: StateFlow<List<InvoiceTemplate>> = activeBusiness.flatMapLatest { biz ->
+        if (biz == null || biz.id.isBlank()) flowOf(emptyList())
+        else safeFlow(repo.publicPages.observeInvoiceTemplates(biz.id, currentUserId), emptyList(), "InvoiceTemplates")
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     val billingRecords: StateFlow<List<BillingRecord>> = activeBusiness.flatMapLatest { biz ->
@@ -427,6 +435,12 @@ class AppViewModel(
             repo.updateBusinessSettings(business)
                 .onSuccess {
                     _language.value = business.language
+                    if (business.publicProfileEnabled || business.publicBusinessId.length >= 16) {
+                        repo.publicPages.savePublicBusinessSettings(business, regeneratePublicId = false)
+                    }
+                    if (products.value.any { it.publicProductEnabled || it.publicProductId.length >= 16 }) {
+                        repo.publicPages.bulkSyncPublicProducts(business, products.value)
+                    }
                     emitMessage("Business settings saved.")
                 }
                 .onFailure { emitMessage(it.userFriendlyMessage("Failed to save settings.")) }
@@ -444,7 +458,11 @@ class AppViewModel(
         viewModelScope.launch {
             _busy.value = true
             repo.saveProduct(biz, product)
-                .onSuccess {
+                .onSuccess { savedId ->
+                    val savedProduct = product.copy(id = savedId)
+                    if (savedProduct.publicProductEnabled || savedProduct.publicProductId.isNotBlank()) {
+                        repo.publicPages.syncPublicProduct(biz, savedProduct)
+                    }
                     emitMessage(if (product.id.isBlank()) "Product created." else "Product updated.")
                     onSaved()
                 }
@@ -486,9 +504,15 @@ class AppViewModel(
                 "Your role (${currentRole.value.displayName}) cannot delete products."
             )
         ) return
+        val existingPublicId = products.value.firstOrNull { it.id == productId }?.publicProductId.orEmpty()
         viewModelScope.launch {
             repo.deleteProduct(biz.id, productId)
-                .onSuccess { emitMessage("Product removed.") }
+                .onSuccess {
+                    if (existingPublicId.isNotBlank()) {
+                        repo.publicPages.removePublicProduct(existingPublicId)
+                    }
+                    emitMessage("Product removed.")
+                }
                 .onFailure { emitMessage(it.userFriendlyMessage("Failed to delete product.")) }
         }
     }
@@ -503,7 +527,12 @@ class AppViewModel(
         viewModelScope.launch {
             _busy.value = true
             repo.adjustStock(biz, product, type, quantity, note)
-                .onSuccess { next -> emitMessage("Stock updated to $next ${product.unit}.") }
+                .onSuccess { next ->
+                    if (product.publicProductEnabled && product.publicProductId.isNotBlank()) {
+                        repo.publicPages.syncPublicProduct(biz, product.copy(stock = next))
+                    }
+                    emitMessage("Stock updated to $next ${product.unit}.")
+                }
                 .onFailure { emitMessage(it.userFriendlyMessage("Failed to adjust stock.")) }
             _busy.value = false
         }
@@ -924,6 +953,135 @@ class AppViewModel(
         if (!BillingEngine.RolePermissions.canRecordLabelBatch(currentRole.value)) return
         viewModelScope.launch {
             repo.ops.incrementDynamicQrScan(businessId, qrId)
+        }
+    }
+
+    // ---- Advanced Invoice Templates (Owner-managed) ----
+    fun saveInvoiceTemplate(template: InvoiceTemplate, onSaved: (String) -> Unit = {}) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canEditBusinessProfile(currentRole.value),
+                "Only the workspace Owner can create or edit invoice templates."
+            )
+        ) return
+        viewModelScope.launch {
+            _busy.value = true
+            repo.publicPages.saveInvoiceTemplate(biz, template, invoiceTemplates.value)
+                .onSuccess { id ->
+                    emitMessage("Invoice template '${template.name}' saved.")
+                    onSaved(id)
+                }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to save invoice template.")) }
+            _busy.value = false
+        }
+    }
+
+    fun duplicateInvoiceTemplate(template: InvoiceTemplate) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canEditBusinessProfile(currentRole.value),
+                "Only the workspace Owner can duplicate invoice templates."
+            )
+        ) return
+        val copy = template.copy(
+            id = "",
+            name = "${template.name.take(65)} (Copy)",
+            isDefault = false
+        )
+        saveInvoiceTemplate(copy)
+    }
+
+    fun setDefaultInvoiceTemplate(templateId: String) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canEditBusinessProfile(currentRole.value),
+                "Only the workspace Owner can set the default invoice template."
+            )
+        ) return
+        viewModelScope.launch {
+            repo.publicPages.setDefaultInvoiceTemplate(biz, templateId, invoiceTemplates.value)
+                .onSuccess { emitMessage("Default invoice template updated.") }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to set default template.")) }
+        }
+    }
+
+    fun deleteInvoiceTemplate(templateId: String) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canEditBusinessProfile(currentRole.value),
+                "Only the workspace Owner can delete invoice templates."
+            )
+        ) return
+        viewModelScope.launch {
+            repo.publicPages.deleteInvoiceTemplate(biz.id, templateId)
+                .onSuccess { emitMessage("Invoice template deleted.") }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to delete invoice template.")) }
+        }
+    }
+
+    // ---- Public Business Profile & Product QR Pages ----
+    fun savePublicBusinessSettings(
+        updatedBusiness: Business,
+        regeneratePublicId: Boolean = false,
+        syncProductsAfter: Boolean = true,
+        onSaved: (String) -> Unit = {}
+    ) {
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canEditBusinessProfile(currentRole.value),
+                "Only the workspace Owner can manage Public Profile & QR Pages."
+            )
+        ) return
+        viewModelScope.launch {
+            _busy.value = true
+            repo.publicPages.savePublicBusinessSettings(updatedBusiness, regeneratePublicId)
+                .onSuccess { newPubId ->
+                    val syncedBiz = updatedBusiness.copy(publicBusinessId = newPubId)
+                    if (syncProductsAfter) {
+                        repo.publicPages.bulkSyncPublicProducts(syncedBiz, products.value)
+                    }
+                    emitMessage(
+                        if (regeneratePublicId) "Public QR ID regenerated. Update printed QR codes."
+                        else "Public profile & QR page settings saved."
+                    )
+                    onSaved(newPubId)
+                }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to save public profile settings.")) }
+            _busy.value = false
+        }
+    }
+
+    fun regenerateProductPublicId(product: Product, onSaved: (String) -> Unit = {}) {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canManageProducts(currentRole.value),
+                "Your role (${currentRole.value.displayName}) cannot regenerate product QR links."
+            )
+        ) return
+        viewModelScope.launch {
+            _busy.value = true
+            repo.publicPages.syncPublicProduct(biz, product, regeneratePublicId = true)
+                .onSuccess { newId ->
+                    emitMessage("Product QR link regenerated. Old printed link disabled.")
+                    onSaved(newId)
+                }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to regenerate product QR link.")) }
+            _busy.value = false
+        }
+    }
+
+    fun syncAllPublicProducts() {
+        val biz = activeBusiness.value ?: return
+        if (!requireRolePermission(
+                BillingEngine.RolePermissions.canEditBusinessProfile(currentRole.value),
+                "Only the workspace Owner can sync all public product pages."
+            )
+        ) return
+        viewModelScope.launch {
+            _busy.value = true
+            repo.publicPages.bulkSyncPublicProducts(biz, products.value)
+                .onSuccess { count -> emitMessage("Synced $count public product page(s).") }
+                .onFailure { emitMessage(it.userFriendlyMessage("Failed to sync public products.")) }
+            _busy.value = false
         }
     }
 }

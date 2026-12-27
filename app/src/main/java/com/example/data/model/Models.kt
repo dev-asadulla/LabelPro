@@ -258,10 +258,39 @@ data class AdminAuthStatus(
 
 @Keep
 @IgnoreExtraProperties
+data class PublicPageConfig(
+    val whatsappDefaultMessage: String = "",
+    val primaryHex: String = "#0EA5E9",
+    val secondaryHex: String = "#0F172A",
+    val accentHex: String = "#10B981",
+    val showLogo: Boolean = true,
+    val showTagline: Boolean = true,
+    val showDescription: Boolean = true,
+    val showAddress: Boolean = true,
+    val showPhone: Boolean = true,
+    val showWhatsapp: Boolean = true,
+    val showEmail: Boolean = true,
+    val showWebsite: Boolean = true,
+    val showFacebook: Boolean = true,
+    val showInstagram: Boolean = true,
+    val showYoutube: Boolean = true,
+    val showTiktok: Boolean = true,
+    val showMessenger: Boolean = true,
+    val showMaps: Boolean = true,
+    val showProductPriceDefault: Boolean = true,
+    val showProductAvailabilityDefault: Boolean = true,
+    val showProductBatchDefault: Boolean = false,
+    val showProductMfgDefault: Boolean = false,
+    val showProductExpiryDefault: Boolean = false
+)
+
+@Keep
+@IgnoreExtraProperties
 data class Business(
     @DocumentId val id: String = "",
     val ownerId: String = "",
     val name: String = "",
+    val tagline: String = "",
     val ownerName: String = "",
     val email: String = "",
     val phone: String = "",
@@ -275,6 +304,7 @@ data class Business(
     val instagramUrl: String = "",
     val youtubeUrl: String = "",
     val tiktokUrl: String = "",
+    val messengerUrl: String = "",
     val mapsUrl: String = "",
     val description: String = "",
     val taxId: String = "",
@@ -286,6 +316,11 @@ data class Business(
     val defaultTemplate: String = "CLASSIC_WHITE",
     val showBusinessInfoOnLabels: Boolean = true,
     val privateOwnerWorkspace: Boolean = false,
+    val publicProfileEnabled: Boolean = false,
+    val publicBusinessId: String = "",
+    val publicBaseDomain: String = "",
+    val publicProductsEnabled: Boolean = false,
+    val publicPageConfig: PublicPageConfig = PublicPageConfig(),
     val status: String = "ACTIVE",
     val planId: String = PlanTier.FREE.name,
     val memberUids: List<String> = emptyList(),
@@ -338,6 +373,13 @@ data class Product(
     val mfgDate: String = "",
     val expiryDate: String = "",
     val variants: List<String> = emptyList(),
+    val publicProductEnabled: Boolean = false,
+    val publicProductId: String = "",
+    val publishPrice: Boolean = true,
+    val publishAvailability: Boolean = true,
+    val publishBatch: Boolean = false,
+    val publishMfgDate: Boolean = false,
+    val publishExpiryDate: Boolean = false,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -571,6 +613,7 @@ data class Invoice(
     val paymentStatus: String = InvoicePaymentStatus.UNPAID.name,
     val currency: String = "BDT",
     val notes: String = "",
+    val invoiceTemplateId: String = "",
     val loyaltyPointsAwarded: Long = 0L,
     val stockDeducted: Boolean = false,
     val cancelReason: String = "",

@@ -171,4 +171,98 @@ object QrPayloadEngine {
         }
         return null
     }
+
+    private const val PUBLIC_ID_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
+    private val secureRandom = java.security.SecureRandom()
+
+    /**
+     * Generates a non-guessable, URL-safe 22-character public identifier for QR landing pages.
+     * Avoids exposing private Firestore document IDs in public URLs.
+     */
+    fun generatePublicId(length: Int = 22): String {
+        val sb = StringBuilder(length)
+        repeat(length.coerceIn(16, 36)) {
+            sb.append(PUBLIC_ID_ALPHABET[secureRandom.nextInt(PUBLIC_ID_ALPHABET.length)])
+        }
+        return sb.toString()
+    }
+
+    /**
+     * Builds a normalized HTTPS base domain without trailing slash, or empty string if unset/invalid.
+     * Only http:// and https:// schemes are accepted.
+     */
+    fun normalizeBaseDomain(rawDomain: String): String {
+        val safe = normalizeSafeUrl(rawDomain)
+        return if (safe.startsWith("https://") || safe.startsWith("http://")) {
+            safe.trimEnd('/')
+        } else ""
+    }
+
+    fun buildPublicBusinessUrl(baseDomain: String, publicBusinessId: String, fallbackBusinessId: String = ""): String {
+        val safeBase = normalizeBaseDomain(baseDomain)
+        val pid = publicBusinessId.trim()
+        if (safeBase.isNotBlank() && pid.isNotBlank()) {
+            return "$safeBase/business/$pid"
+        }
+        val fb = fallbackBusinessId.ifBlank { pid }
+        return if (fb.isNotBlank()) "$PROFILE_SCHEME_PREFIX$fb" else ""
+    }
+
+    fun buildPublicProductUrl(baseDomain: String, publicProductId: String, fallbackProductId: String = ""): String {
+        val safeBase = normalizeBaseDomain(baseDomain)
+        val pid = publicProductId.trim()
+        if (safeBase.isNotBlank() && pid.isNotBlank()) {
+            return "$safeBase/product/$pid"
+        }
+        val fb = fallbackProductId.ifBlank { pid }
+        return if (fb.isNotBlank()) "labelpro://product/$fb" else ""
+    }
+
+    fun buildWhatsAppOrderUrl(phone: String, message: String): String {
+        val digits = cleanDigits(phone)
+        if (digits.isBlank()) return ""
+        return if (message.isNotBlank()) {
+            "https://wa.me/$digits?text=${URLEncoder.encode(message.trim(), "UTF-8")}"
+        } else {
+            "https://wa.me/$digits"
+        }
+    }
+
+    fun buildProductOrderMessage(productName: String, productUrl: String = "", businessName: String = ""): String {
+        val base = "Hello, I am interested in ordering ${productName.trim()}"
+        val suffix = if (businessName.isNotBlank()) " from ${businessName.trim()}." else "."
+        return if (productUrl.startsWith("http")) {
+            "$base$suffix\n$productUrl"
+        } else {
+            "$base$suffix"
+        }
+    }
+
+    fun buildSafeMessengerUrl(rawUrl: String): String {
+        val safe = normalizeSafeUrl(rawUrl)
+        return if (safe.startsWith("https://") || safe.startsWith("http://")) safe else ""
+    }
+
+    fun isSafeHexColor(raw: String): Boolean =
+        Regex("^#[0-9A-Fa-f]{6}$").matches(raw.trim())
+
+    fun sanitizeHexColor(raw: String, fallback: String): String =
+        if (isSafeHexColor(raw)) raw.trim().uppercase() else fallback
+
+    fun parsePublicBusinessUrl(scanned: String): String? {
+        val trimmed = scanned.trim()
+        val match = Regex("^https?://[^/]+/business/([A-Za-z0-9_-]{8,64})/?(?:\\?.*)?$").find(trimmed)
+        if (match != null) return match.groupValues[1]
+        return parseInternalBusinessProfileId(trimmed)
+    }
+
+    fun parsePublicProductUrl(scanned: String): String? {
+        val trimmed = scanned.trim()
+        val match = Regex("^https?://[^/]+/product/([A-Za-z0-9_-]{8,64})/?(?:\\?.*)?$").find(trimmed)
+        if (match != null) return match.groupValues[1]
+        if (trimmed.startsWith("labelpro://product/")) {
+            return trimmed.removePrefix("labelpro://product/").takeIf { it.isNotBlank() }
+        }
+        return null
+    }
 }

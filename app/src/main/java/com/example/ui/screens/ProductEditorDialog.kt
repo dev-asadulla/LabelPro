@@ -115,6 +115,13 @@ fun ProductEditorDialog(
     var exp by remember { mutableStateOf(initial?.expiryDate ?: "") }
     var description by remember { mutableStateOf(initial?.description ?: "") }
     var variantsText by remember { mutableStateOf(initial?.variants?.joinToString(", ") ?: "") }
+    var secPublicOpen by remember { mutableStateOf(initial?.publicProductEnabled == true) }
+    var publicProductEnabled by remember { mutableStateOf(initial?.publicProductEnabled ?: false) }
+    var publishPrice by remember { mutableStateOf(initial?.publishPrice ?: business.publicPageConfig.showProductPriceDefault) }
+    var publishAvailability by remember { mutableStateOf(initial?.publishAvailability ?: business.publicPageConfig.showProductAvailabilityDefault) }
+    var publishBatch by remember { mutableStateOf(initial?.publishBatch ?: business.publicPageConfig.showProductBatchDefault) }
+    var publishMfgDate by remember { mutableStateOf(initial?.publishMfgDate ?: business.publicPageConfig.showProductMfgDefault) }
+    var publishExpiryDate by remember { mutableStateOf(initial?.publishExpiryDate ?: business.publicPageConfig.showProductExpiryDefault) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val imagePicker = rememberLauncherForActivityResult(
@@ -452,6 +459,55 @@ fun ProductEditorDialog(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
+
+                        // F. Public Product QR Page
+                        CollapsibleSection("F. Public Product QR Page", secPublicOpen, { secPublicOpen = !secPublicOpen }) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Publish Product QR Landing Page", style = MaterialTheme.typography.bodyMedium)
+                                    Text(
+                                        if (business.publicProductsEnabled) "Cost price & exact stock count are never shared."
+                                        else "Enable Public Product Pages in Settings to make live.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(checked = publicProductEnabled, onCheckedChange = { publicProductEnabled = it })
+                            }
+                            if (publicProductEnabled) {
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Show Selling Price", style = MaterialTheme.typography.bodySmall)
+                                    Switch(checked = publishPrice, onCheckedChange = { publishPrice = it })
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Show Availability (In/Out of Stock)", style = MaterialTheme.typography.bodySmall)
+                                    Switch(checked = publishAvailability, onCheckedChange = { publishAvailability = it })
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Show Batch Number", style = MaterialTheme.typography.bodySmall)
+                                    Switch(checked = publishBatch, onCheckedChange = { publishBatch = it })
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Show MFG Date", style = MaterialTheme.typography.bodySmall)
+                                    Switch(checked = publishMfgDate, onCheckedChange = { publishMfgDate = it })
+                                }
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                    Text("Show Expiry Date", style = MaterialTheme.typography.bodySmall)
+                                    Switch(checked = publishExpiryDate, onCheckedChange = { publishExpiryDate = it })
+                                }
+                                if (initial?.publicProductId?.isNotBlank() == true) {
+                                    Text(
+                                        "Public ID: ${initial.publicProductId}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -529,7 +585,14 @@ fun ProductEditorDialog(
                             batchNumber = batch.trim(),
                             mfgDate = mfg.trim(),
                             expiryDate = exp.trim(),
-                            variants = variantsText.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct()
+                            variants = variantsText.split(",").map { it.trim() }.filter { it.isNotBlank() }.distinct(),
+                            publicProductEnabled = publicProductEnabled,
+                            publicProductId = initial?.publicProductId.orEmpty(),
+                            publishPrice = publishPrice,
+                            publishAvailability = publishAvailability,
+                            publishBatch = publishBatch,
+                            publishMfgDate = publishMfgDate,
+                            publishExpiryDate = publishExpiryDate
                         )
                     )
                 }

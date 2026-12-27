@@ -158,88 +158,51 @@ class AdminRepository(
         Result.failure(e)
     }
 
-    // Spark-compatible administrator approval is performed by direct Firestore writes.
-    // Firestore Security Rules restrict these writes to the verified permanent owner.
+    // Security policy: firestore.rules intentionally denies ALL client-side create, update,
+    // and delete operations on `platformAdmins` (and client SDKs cannot mint/revoke the
+    // required `superAdmin: true` Auth custom claim or revoke refresh tokens).
+    // Grants and revocations MUST run through trusted Firebase Admin SDK tooling
+    // (e.g., `functions/scripts/bootstrap-super-admin.ts` on Spark Free, or optional
+    // Cloud Functions in `functions/src/index.ts` on Blaze).
 
     suspend fun grantPlatformAdmin(uid: String, email: String, displayName: String): Result<Unit> = try {
-        val actor = auth.currentUser ?: error("Sign in as the Platform Owner first.")
-        val ownerToken = actor.getIdToken(true).await()
-        require(ownerToken.claims["email_verified"] == true && actor.email.equals("ag.developer.co@gmail.com", ignoreCase = true)) {
-            "Only the verified permanent Platform Owner can approve Super Admin access."
-        }
+        val actor = auth.currentUser ?: error("Sign in as an active Super Admin first.")
         val targetUid = uid.trim()
         val targetEmail = email.trim().lowercase()
         require(targetUid.isNotBlank()) { "Firebase UID is required. Ask the user to sign in and share their UID." }
         require(targetEmail.contains("@") && targetEmail.contains(".")) { "A verified email address is required." }
-        require(targetUid != actor.uid) { "The Platform Owner already has permanent access." }
-
-        val userRef = db.collection("users").document(targetUid)
-        val userSnap = userRef.get().await()
-        require(userSnap.exists()) { "No LabelPro user profile exists for this UID. Ask the person to sign in first." }
-        val storedEmail = userSnap.getString("email").orEmpty().trim().lowercase()
-        require(storedEmail == targetEmail) { "The email does not match the LabelPro account for this UID." }
-
-        val adminRef = db.collection("platformAdmins").document(targetUid)
-        val existing = adminRef.get().await()
-        if (existing.exists()) {
-            require(existing.getString("uid") == targetUid &&
-                existing.getString("email").orEmpty().equals(targetEmail, ignoreCase = true)) {
-                "An older admin record exists without matching UID/email fields. The Platform Owner must migrate that record before re-approval."
-            }
-            require(existing.getBoolean("isBootstrapOwner") != true) {
-                "A permanent owner record cannot be reassigned."
-            }
-        }
-        val payload = mapOf(
-            "uid" to targetUid,
-            "userId" to targetUid,
-            "email" to targetEmail,
-            "displayName" to (displayName.ifBlank { userSnap.getString("displayName").orEmpty() }).take(120),
-            "role" to "super_admin",
-            "status" to "active",
-            "isBootstrapOwner" to false,
-            "createdBy" to actor.uid,
-            "assignedBy" to actor.uid,
-            "emailVerified" to true,
-            "updatedAt" to FieldValue.serverTimestamp(),
-            "assignedAt" to FieldValue.serverTimestamp()
+        require(targetUid != actor.uid) { "Use trusted Admin SDK tooling to manage your own administrator claims." }
+        Result.failure(
+            UnsupportedOperationException(
+                "Super Admin grant is blocked from Android clients by Firestore Security Rules. " +
+                    "Assigning the required 'superAdmin' custom claim and creating platformAdmins/$targetUid " +
+                    "must be performed using trusted Firebase Admin SDK tooling " +
+                    "(functions/scripts/bootstrap-super-admin.ts on Spark Free, or optional Cloud Functions on Blaze)."
+            )
         )
-        if (existing.exists()) {
-            adminRef.update(payload - "createdBy").await()
-        } else {
-            adminRef.set(payload + ("createdAt" to FieldValue.serverTimestamp())).await()
-        }
-        Result.success(Unit)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Result.failure(IllegalStateException(e.message ?: "Could not approve Super Admin UID."))
+        Result.failure(IllegalStateException(e.message ?: "Super Admin grant requires trusted Admin SDK tooling."))
     }
 
     suspend fun revokePlatformAdmin(uid: String, confirmed: Boolean): Result<Unit> = try {
-        val actor = auth.currentUser ?: error("Sign in as the Platform Owner first.")
-        val ownerToken = actor.getIdToken(true).await()
-        require(ownerToken.claims["email_verified"] == true && actor.email.equals("ag.developer.co@gmail.com", ignoreCase = true)) {
-            "Only the verified permanent Platform Owner can revoke Super Admin access."
-        }
+        val actor = auth.currentUser ?: error("Sign in as an active Super Admin first.")
         require(confirmed) { "Explicit confirmation is required." }
         val targetUid = uid.trim()
         require(targetUid.isNotBlank() && targetUid != actor.uid) { "A different administrator UID is required." }
-        val ref = db.collection("platformAdmins").document(targetUid)
-        val snap = ref.get().await()
-        require(snap.exists()) { "Admin record not found." }
-        require(snap.getBoolean("isBootstrapOwner") != true) { "The permanent owner cannot be revoked." }
-        ref.update(mapOf(
-            "status" to "revoked",
-            "revokedBy" to actor.uid,
-            "revokedAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )).await()
-        Result.success(Unit)
+        Result.failure(
+            UnsupportedOperationException(
+                "Super Admin revocation is blocked from Android clients by Firestore Security Rules. " +
+                    "Marking platformAdmins/$targetUid as revoked, removing the 'superAdmin' custom claim, " +
+                    "and revoking refresh tokens must be performed using trusted Firebase Admin SDK tooling " +
+                    "(optional Cloud Functions in functions/src/index.ts on Blaze, or a trusted Admin SDK script)."
+            )
+        )
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        Result.failure(IllegalStateException(e.message ?: "Could not revoke Super Admin access."))
+        Result.failure(IllegalStateException(e.message ?: "Super Admin revocation requires trusted Admin SDK tooling."))
     }
 
     private suspend fun recordAdminAudit(bizId: String, action: String, summary: String) {

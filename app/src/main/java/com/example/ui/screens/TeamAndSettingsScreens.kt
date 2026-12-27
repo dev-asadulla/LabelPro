@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -226,6 +227,8 @@ fun BusinessSettingsScreen(
     onMarkNotificationRead: (String) -> Unit,
     onToggleTheme: () -> Unit,
     onSave: (Business) -> Unit,
+    onOpenPublicProfileSettings: () -> Unit = {},
+    onOpenInvoiceCustomizer: () -> Unit = {},
     onMessage: (String) -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -233,6 +236,7 @@ fun BusinessSettingsScreen(
     val canEditProfile = BillingEngine.RolePermissions.canEditBusinessProfile(currentRole)
 
     var name by remember(business.id) { mutableStateOf(business.name) }
+    var tagline by remember(business.id) { mutableStateOf(business.tagline) }
     var ownerName by remember(business.id) { mutableStateOf(business.ownerName) }
     var description by remember(business.id) { mutableStateOf(business.description) }
     var phone by remember(business.id) { mutableStateOf(business.phone) }
@@ -246,6 +250,7 @@ fun BusinessSettingsScreen(
     var instagramUrl by remember(business.id) { mutableStateOf(business.instagramUrl) }
     var youtubeUrl by remember(business.id) { mutableStateOf(business.youtubeUrl) }
     var tiktokUrl by remember(business.id) { mutableStateOf(business.tiktokUrl) }
+    var messengerUrl by remember(business.id) { mutableStateOf(business.messengerUrl) }
     var mapsUrl by remember(business.id) { mutableStateOf(business.mapsUrl) }
     var taxId by remember(business.id) { mutableStateOf(business.taxId) }
     var currency by remember(business.id) { mutableStateOf(business.currency) }
@@ -268,6 +273,36 @@ fun BusinessSettingsScreen(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    modifier = Modifier.weight(1f).clickable { onOpenPublicProfileSettings() },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, Sky500)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Public Profile & QR Pages", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (business.publicProfileEnabled) "Public profile enabled" else "Manage QR landing pages",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier.weight(1f).clickable { onOpenInvoiceCustomizer() },
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+                ) {
+                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text("Invoice Customizer", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Text("Themes, fonts, thermal & QR", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
         item {
             Surface(
                 modifier = Modifier.fillMaxWidth(),
@@ -313,6 +348,7 @@ fun BusinessSettingsScreen(
                         }
                     }
                     OutlinedTextField(value = name, onValueChange = { name = it }, enabled = canEditProfile, label = { Text("Business Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = tagline, onValueChange = { tagline = it.take(160) }, enabled = canEditProfile, label = { Text("Tagline (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = ownerName, onValueChange = { ownerName = it }, enabled = canEditProfile, label = { Text("Owner Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = description, onValueChange = { description = it }, enabled = canEditProfile, label = { Text("Description / Bio") }, maxLines = 3, modifier = Modifier.fillMaxWidth())
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -332,6 +368,7 @@ fun BusinessSettingsScreen(
                     OutlinedTextField(value = mapsUrl, onValueChange = { mapsUrl = it }, enabled = canEditProfile, label = { Text("Google Maps URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     Text("Social Links (used in QR & Contact Card)", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     OutlinedTextField(value = facebookUrl, onValueChange = { facebookUrl = it }, enabled = canEditProfile, label = { Text("Facebook Page URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(value = messengerUrl, onValueChange = { messengerUrl = it }, enabled = canEditProfile, label = { Text("Messenger URL (https://m.me/...)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = instagramUrl, onValueChange = { instagramUrl = it }, enabled = canEditProfile, label = { Text("Instagram URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = youtubeUrl, onValueChange = { youtubeUrl = it }, enabled = canEditProfile, label = { Text("YouTube Channel URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     OutlinedTextField(value = tiktokUrl, onValueChange = { tiktokUrl = it }, enabled = canEditProfile, label = { Text("TikTok URL") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -375,6 +412,7 @@ fun BusinessSettingsScreen(
                                 onSave(
                                     business.copy(
                                         name = name.trim(),
+                                        tagline = tagline.trim(),
                                         ownerName = ownerName.trim(),
                                         description = description.trim(),
                                         phone = phone.trim(),
@@ -385,6 +423,7 @@ fun BusinessSettingsScreen(
                                         country = country.trim(),
                                         website = website.trim(),
                                         facebookUrl = facebookUrl.trim(),
+                                        messengerUrl = messengerUrl.trim(),
                                         instagramUrl = instagramUrl.trim(),
                                         youtubeUrl = youtubeUrl.trim(),
                                         tiktokUrl = tiktokUrl.trim(),

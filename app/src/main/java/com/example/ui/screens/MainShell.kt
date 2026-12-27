@@ -92,6 +92,7 @@ fun MainShell(
 
     val products by viewModel.products.collectAsStateWithLifecycle()
     val templates by viewModel.templates.collectAsStateWithLifecycle()
+    val invoiceTemplates by viewModel.invoiceTemplates.collectAsStateWithLifecycle()
     val billingRecords by viewModel.billingRecords.collectAsStateWithLifecycle()
     val inventoryTx by viewModel.inventoryTransactions.collectAsStateWithLifecycle()
     val members by viewModel.members.collectAsStateWithLifecycle()
@@ -155,7 +156,14 @@ fun MainShell(
     }
 
     if (destination != AppDestination.DASHBOARD) {
-        BackHandler { viewModel.navigateTo(AppDestination.DASHBOARD) }
+        BackHandler {
+            val backTarget = when (destination) {
+                AppDestination.INVOICE_CUSTOMIZER -> AppDestination.BILLING
+                AppDestination.PUBLIC_PROFILE_SETTINGS -> AppDestination.SETTINGS
+                else -> AppDestination.DASHBOARD
+            }
+            viewModel.navigateTo(backTarget)
+        }
     }
 
     val business = activeBusiness!!
@@ -300,6 +308,7 @@ fun MainShell(
                             products = products,
                             customers = customers,
                             invoices = invoices,
+                            invoiceTemplates = invoiceTemplates,
                             currentRole = currentRole,
                             isSubmitting = submittingInvoice,
                             strings = strings,
@@ -309,6 +318,7 @@ fun MainShell(
                             onDeleteDraft = viewModel::deleteDraftInvoice,
                             onRecordPayment = viewModel::recordInvoicePayment,
                             onCancelInvoice = viewModel::cancelInvoice,
+                            onOpenInvoiceCustomizer = { viewModel.navigateTo(AppDestination.INVOICE_CUSTOMIZER) },
                             onMessage = viewModel::emitMessage
                         )
                         AppDestination.PRODUCTS -> ProductsScreen(
@@ -402,8 +412,35 @@ fun MainShell(
                             onMarkNotificationRead = viewModel::markNotificationRead,
                             onToggleTheme = viewModel::toggleDarkTheme,
                             onSave = viewModel::updateBusiness,
+                            onOpenPublicProfileSettings = { viewModel.navigateTo(AppDestination.PUBLIC_PROFILE_SETTINGS) },
+                            onOpenInvoiceCustomizer = { viewModel.navigateTo(AppDestination.INVOICE_CUSTOMIZER) },
                             onMessage = viewModel::emitMessage,
                             onSignOut = onSignOut
+                        )
+                        AppDestination.INVOICE_CUSTOMIZER -> InvoiceCustomizerScreen(
+                            business = business,
+                            invoices = invoices,
+                            savedTemplates = invoiceTemplates,
+                            currentRole = currentRole,
+                            onBack = { viewModel.navigateTo(AppDestination.BILLING) },
+                            onSaveTemplate = viewModel::saveInvoiceTemplate,
+                            onDuplicateTemplate = viewModel::duplicateInvoiceTemplate,
+                            onSetDefaultTemplate = viewModel::setDefaultInvoiceTemplate,
+                            onDeleteTemplate = viewModel::deleteInvoiceTemplate,
+                            onOpenPublicProfileSettings = { viewModel.navigateTo(AppDestination.PUBLIC_PROFILE_SETTINGS) },
+                            onMessage = viewModel::emitMessage
+                        )
+                        AppDestination.PUBLIC_PROFILE_SETTINGS -> PublicProfileSettingsScreen(
+                            business = business,
+                            products = products,
+                            currentRole = currentRole,
+                            isBusy = isBusy,
+                            onBack = { viewModel.navigateTo(AppDestination.SETTINGS) },
+                            onSave = { updated, regen, onSaved ->
+                                viewModel.savePublicBusinessSettings(updated, regen, syncProductsAfter = true, onSaved = onSaved)
+                            },
+                            onSyncAllProducts = viewModel::syncAllPublicProducts,
+                            onMessage = viewModel::emitMessage
                         )
                         AppDestination.SUPER_ADMIN -> SuperAdminScreen(
                             currentUserUid = viewModel.currentUserId,
