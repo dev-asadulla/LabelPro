@@ -1177,12 +1177,12 @@ service cloud.firestore {
                        isValidBusiness(incoming());
 
       allow update: if isSignedIn() &&
-                       isActiveAccount() &&
                        isValidId(businessId) &&
                        incoming().ownerId == existing().ownerId &&
                        incoming().createdAt == existing().createdAt &&
                        (
                          (
+                           isActiveAccount() &&
                            existing().status == 'ACTIVE' &&
                            existing().ownerId == request.auth.uid &&
                            incoming().status == existing().status &&

@@ -73,7 +73,16 @@ class LabelProRepository(
         val user = auth.currentUser
             ?: return AdminAuthStatus(detail = "Not signed in.")
         return try {
-            val token = user.getIdToken(forceRefresh).await()
+            var token = user.getIdToken(forceRefresh).await()
+            if (!forceRefresh && (token.claims["email_verified"] != true || token.claims["superAdmin"] != true)) {
+                token = try {
+                    user.getIdToken(true).await()
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    token
+                }
+            }
             val tokenVerified = token.claims["email_verified"] == true
             val hasClaim = token.claims["superAdmin"] == true
             val email = user.email.orEmpty().trim().lowercase()

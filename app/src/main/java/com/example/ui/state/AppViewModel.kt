@@ -677,7 +677,14 @@ class AppViewModel(
         viewModelScope.launch {
             adminRepo.setBusinessStatus(bizId, status)
                 .onSuccess { emitMessage("Business status updated to $status.") }
-                .onFailure { emitMessage(it.userFriendlyMessage("Admin update failed.")) }
+                .onFailure {
+                    emitMessage(
+                        it.userFriendlyMessage(
+                            fallback = "Admin update failed.",
+                            permissionDeniedMessage = "Super Admin authorization required to update business status (verified email, superAdmin custom claim, and active platformAdmins record)."
+                        )
+                    )
+                }
         }
     }
 
@@ -685,7 +692,14 @@ class AppViewModel(
         viewModelScope.launch {
             adminRepo.assignPlanToBusiness(biz, planCode, status, billingCycle, note)
                 .onSuccess { emitMessage("Assigned $planCode ($status) to ${biz.name}.") }
-                .onFailure { emitMessage(it.userFriendlyMessage("Plan assignment failed.")) }
+                .onFailure {
+                    emitMessage(
+                        it.userFriendlyMessage(
+                            fallback = "Plan assignment failed.",
+                            permissionDeniedMessage = "Super Admin authorization required to assign subscription plans (verified email, superAdmin custom claim, and active platformAdmins record)."
+                        )
+                    )
+                }
         }
     }
 
@@ -708,7 +722,14 @@ class AppViewModel(
         viewModelScope.launch {
             adminRepo.setUserAccountStatus(userId, status)
                 .onSuccess { emitMessage("User account set to $status.") }
-                .onFailure { emitMessage(it.userFriendlyMessage("Failed to update user.")) }
+                .onFailure {
+                    emitMessage(
+                        it.userFriendlyMessage(
+                            fallback = "Failed to update user.",
+                            permissionDeniedMessage = "Super Admin authorization required to update user account status (verified email, superAdmin custom claim, and active platformAdmins record)."
+                        )
+                    )
+                }
         }
     }
 

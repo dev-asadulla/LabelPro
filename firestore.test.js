@@ -2390,3 +2390,79 @@ test("subscriptionPlans enforces global Super Admin CRUD without business member
   await assertFails(adminDb.collection("subscriptionPlans").doc("BUSINESS").set(planPayload("BUSINESS", { updatedAt: new Date(Date.now() + 60000) })));
 });
 
+test("Claim without platformAdmins doc is denied globally; active Super Admin retains business recovery even if user doc is suspended", async () => {
+  const GHOST_UID = "ghost_claim_only";
+  const RECOVERY_ADMIN_UID = "recovery_super_admin";
+
+  const ghostDb = testEnv
+    .authenticatedContext(GHOST_UID, { email: "ghost@example.com", email_verified: true, superAdmin: true })
+    .firestore();
+  const recoveryAdminDb = testEnv
+    .authenticatedContext(RECOVERY_ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true, superAdmin: true })
+    .firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+
+  await seedPlatformAdmin(RECOVERY_ADMIN_UID, ADMIN_EMAIL);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("users").doc(RECOVERY_ADMIN_UID).set({
+      userId: RECOVERY_ADMIN_UID,
+      email: ADMIN_EMAIL,
+      displayName: "Platform Owner",
+      preferredLanguage: "en",
+      accountStatus: "SUSPENDED",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    });
+  });
+
+  await assertSucceeds(aliceDb.collection("businesses").doc("biz_recover").set(validBusinessPayload(ALICE_UID)));
+
+  // Claim WITHOUT platformAdmins/{uid} document MUST be denied on every platform operation
+  await assertFails(ghostDb.collection("platformAdmins").get());
+  await assertFails(ghostDb.collection("platformAdminInvites").get());
+  await assertFails(ghostDb.collection("users").get());
+  await assertFails(ghostDb.collection("businesses").get());
+  await assertFails(ghostDb.collection("auditLogs").get());
+  await assertFails(
+    ghostDb.collection("subscriptionPlans").doc("PRO").set({
+      planCode: "PRO",
+      name: "Pro",
+      monthlyPrice: 990,
+      yearlyPrice: 9900,
+      currency: "BDT",
+      productLimit: 1000,
+      staffLimit: 5,
+      monthlyPdfLimit: 500,
+      barcodeLimit: 5000,
+      qrLimit: 5000,
+      trialDays: 14,
+      visible: true,
+      features: ["Bulk PDF"],
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Active verified Super Admin retains recovery update access on businesses & users even if users/{uid} is SUSPENDED
+  await assertSucceeds(
+    recoveryAdminDb.collection("businesses").doc("biz_recover").update({
+      status: "SUSPENDED",
+      updatedAt: pastDate(500),
+    })
+  );
+  await assertSucceeds(
+    recoveryAdminDb.collection("users").doc(RECOVERY_ADMIN_UID).update({
+      accountStatus: "ACTIVE",
+      updatedAt: pastDate(400),
+    })
+  );
+
+  // Suspended regular user cannot recover self
+  await assertFails(
+    aliceDb.collection("businesses").doc("biz_recover").update({
+      status: "ACTIVE",
+      updatedAt: pastDate(300),
+    })
+  );
+});
+
