@@ -40,169 +40,330 @@ class PublicPagesAndTemplatesRepository(
     private fun bizRef(businessId: String) =
         db.collection("businesses").document(businessId)
 
-    // -------------------- Invoice Templates --------------------
+// -------------------- Invoice Templates --------------------
 
-    fun observeInvoiceTemplates(businessId: String, uid: String): Flow<List<InvoiceTemplate>> =
-        bizRef(businessId).collection("invoiceTemplates")
-            .whereArrayContains("memberUids", uid)
-            .snapshots()
-            .map { snap ->
-                snap.toObjects(InvoiceTemplate::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    .sortedWith(compareByDescending<InvoiceTemplate> { it.isDefault }.thenBy { it.name.lowercase() })
-            }
-
-    private fun invoiceTemplatePayload(
-        business: Business,
-        template: InvoiceTemplate,
-        isCreate: Boolean
-    ): MutableMap<String, Any> {
-        val safeHex = QrPayloadEngine::sanitizeHexColor
-        val map = mutableMapOf<String, Any>(
-            "businessId" to business.id,
-            "ownerId" to business.ownerId,
-            "memberUids" to business.memberUids.ifEmpty { listOf(business.ownerId) },
-            "name" to template.name.trim().ifBlank { "Custom Invoice" }.take(80),
-            "isDefault" to template.isDefault,
-            "layoutPreset" to template.layoutPreset,
-            "paperSize" to template.paperSize,
-            "primaryColorHex" to safeHex(template.primaryColorHex, "#0EA5E9"),
-            "secondaryColorHex" to safeHex(template.secondaryColorHex, "#0F172A"),
-            "headerBgHex" to safeHex(template.headerBgHex, "#FFFFFF"),
-            "tableHeaderBgHex" to safeHex(template.tableHeaderBgHex, "#0EA5E9"),
-            "tableRowBgHex" to safeHex(template.tableRowBgHex, "#F8FAFC"),
-            "textColorHex" to safeHex(template.textColorHex, "#0F172A"),
-            "totalHighlightHex" to safeHex(template.totalHighlightHex, "#0EA5E9"),
-            "borderColorHex" to safeHex(template.borderColorHex, "#CBD5E1"),
-            "footerBgHex" to safeHex(template.footerBgHex, "#FFFFFF"),
-            "titleFont" to template.titleFont,
-            "businessNameFont" to template.businessNameFont,
-            "bodyFont" to template.bodyFont,
-            "tableFont" to template.tableFont,
-            "totalFont" to template.totalFont,
-            "titleFontSizeSp" to template.titleFontSizeSp.coerceIn(8f, 36f),
-            "businessNameFontSizeSp" to template.businessNameFontSizeSp.coerceIn(8f, 32f),
-            "bodyFontSizeSp" to template.bodyFontSizeSp.coerceIn(6f, 18f),
-            "tableFontSizeSp" to template.tableFontSizeSp.coerceIn(6f, 16f),
-            "totalFontSizeSp" to template.totalFontSizeSp.coerceIn(8f, 24f),
-            "titleBold" to template.titleBold,
-            "businessNameBold" to template.businessNameBold,
-            "bodyBold" to template.bodyBold,
-            "tableHeaderBold" to template.tableHeaderBold,
-            "totalBold" to template.totalBold,
-            "logoPlacement" to template.logoPlacement,
-            "logoSizePt" to template.logoSizePt.coerceIn(18f, 96f),
-            "headerAlignment" to template.headerAlignment,
-            "invoiceNumberPlacement" to template.invoiceNumberPlacement,
-            "tableStyle" to template.tableStyle,
-            "showLogo" to template.showLogo,
-            "showBusinessName" to template.showBusinessName,
-            "showTagline" to template.showTagline,
-            "showAddress" to template.showAddress,
-            "showPhone" to template.showPhone,
-            "showWhatsapp" to template.showWhatsapp,
-            "showEmail" to template.showEmail,
-            "showWebsite" to template.showWebsite,
-            "showFacebook" to template.showFacebook,
-            "showInstagram" to template.showInstagram,
-            "showYoutube" to template.showYoutube,
-            "showTiktok" to template.showTiktok,
-            "showMaps" to template.showMaps,
-            "showTaxId" to template.showTaxId,
-            "invoiceTitleText" to template.invoiceTitleText.trim().ifBlank { "INVOICE" }.take(40),
-            "showCustomerSection" to template.showCustomerSection,
-            "showPaymentInfo" to template.showPaymentInfo,
-            "showItemSku" to template.showItemSku,
-            "showItemDiscount" to template.showItemDiscount,
-            "showNotes" to template.showNotes,
-            "showFooter" to template.showFooter,
-            "termsAndConditions" to template.termsAndConditions.trim().take(800),
-            "thankYouMessage" to template.thankYouMessage.trim().take(200),
-            "footerCustomText" to template.footerCustomText.trim().take(240),
-            "footerAlignment" to template.footerAlignment,
-            "includeDynamicBusinessQr" to template.includeDynamicBusinessQr,
-            "qrCaption" to template.qrCaption.trim().take(80),
-            "qrSizePt" to template.qrSizePt.coerceIn(36f, 100f),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        if (isCreate) map["createdAt"] = FieldValue.serverTimestamp()
-        return map
-    }
-
-    suspend fun saveInvoiceTemplate(
-        business: Business,
-        template: InvoiceTemplate,
-        existingTemplates: List<InvoiceTemplate> = emptyList()
-    ): Result<String> {
-        val col = bizRef(business.id).collection("invoiceTemplates")
-        val isCreate = template.id.isBlank()
-        val ref = if (isCreate) col.document() else col.document(template.id)
-        return try {
-            requireUserId()
-            val payload = invoiceTemplatePayload(business, template, isCreate)
-            val batch = db.batch()
-            if (template.isDefault) {
-                existingTemplates.filter { it.id != ref.id && it.isDefault }.forEach { other ->
-                    batch.update(col.document(other.id), mapOf("isDefault" to false, "updatedAt" to FieldValue.serverTimestamp()))
-                }
-            }
-            if (isCreate) {
-                batch.set(ref, payload)
-            } else {
-                payload.remove("businessId")
-                payload.remove("ownerId")
-                batch.update(ref, payload)
-            }
-            batch.commit().await()
-            Result.success(ref.id)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, if (isCreate) OperationType.CREATE else OperationType.UPDATE, ref.path)
-            Result.failure(e)
+fun observeInvoiceTemplates(
+    businessId: String,
+    uid: String
+): Flow<List<InvoiceTemplate>> =
+    bizRef(businessId)
+        .collection("invoiceTemplates")
+        .whereArrayContains("memberUids", uid)
+        .snapshots()
+        .map { snap ->
+            snap.toObjects(
+                InvoiceTemplate::class.java,
+                DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+            ).sortedWith(
+                compareByDescending<InvoiceTemplate> { it.isDefault }
+                    .thenBy { it.name.lowercase() }
+            )
         }
+
+private fun invoiceTemplatePayload(
+    business: Business,
+    template: InvoiceTemplate,
+    isCreate: Boolean,
+    currentUid: String
+): MutableMap<String, Any> {
+
+    val safeHex = QrPayloadEngine::sanitizeHexColor
+
+    // Ensure owner and current user are included in the member list.
+    val safeMemberUids = (
+        business.memberUids +
+            business.ownerId +
+            currentUid
+        )
+        .filter { it.isNotBlank() }
+        .distinct()
+        .take(50)
+
+    require(business.id.isNotBlank()) {
+        "Business ID is missing."
     }
 
-    suspend fun setDefaultInvoiceTemplate(
-        business: Business,
-        templateId: String,
-        existingTemplates: List<InvoiceTemplate>
-    ): Result<Unit> {
-        val col = bizRef(business.id).collection("invoiceTemplates")
-        return try {
-            requireUserId()
-            val batch = db.batch()
-            existingTemplates.forEach { t ->
-                val shouldBeDefault = t.id == templateId
-                if (t.isDefault != shouldBeDefault) {
+    require(business.ownerId.isNotBlank()) {
+        "Business owner ID is missing."
+    }
+
+    require(currentUid.isNotBlank()) {
+        "Current user ID is missing."
+    }
+
+    require(safeMemberUids.contains(business.ownerId)) {
+        "Business owner must be included in member list."
+    }
+
+    require(safeMemberUids.contains(currentUid)) {
+        "Current user must be included in member list."
+    }
+
+    val map = mutableMapOf<String, Any>(
+        "businessId" to business.id,
+        "ownerId" to business.ownerId,
+        "memberUids" to safeMemberUids,
+
+        "name" to template.name.trim()
+            .ifBlank { "Custom Invoice" }
+            .take(80),
+
+        "isDefault" to template.isDefault,
+        "layoutPreset" to template.layoutPreset,
+        "paperSize" to template.paperSize,
+
+        // Colors
+        "primaryColorHex" to safeHex(template.primaryColorHex, "#0EA5E9"),
+        "secondaryColorHex" to safeHex(template.secondaryColorHex, "#0F172A"),
+        "headerBgHex" to safeHex(template.headerBgHex, "#FFFFFF"),
+        "tableHeaderBgHex" to safeHex(template.tableHeaderBgHex, "#0EA5E9"),
+        "tableRowBgHex" to safeHex(template.tableRowBgHex, "#F8FAFC"),
+        "textColorHex" to safeHex(template.textColorHex, "#0F172A"),
+        "totalHighlightHex" to safeHex(template.totalHighlightHex, "#0EA5E9"),
+        "borderColorHex" to safeHex(template.borderColorHex, "#CBD5E1"),
+        "footerBgHex" to safeHex(template.footerBgHex, "#FFFFFF"),
+
+        // Fonts
+        "titleFont" to template.titleFont,
+        "businessNameFont" to template.businessNameFont,
+        "bodyFont" to template.bodyFont,
+        "tableFont" to template.tableFont,
+        "totalFont" to template.totalFont,
+
+        // Font sizes
+        "titleFontSizeSp" to template.titleFontSizeSp.coerceIn(8f, 36f),
+        "businessNameFontSizeSp" to template.businessNameFontSizeSp.coerceIn(8f, 32f),
+        "bodyFontSizeSp" to template.bodyFontSizeSp.coerceIn(6f, 18f),
+        "tableFontSizeSp" to template.tableFontSizeSp.coerceIn(6f, 16f),
+        "totalFontSizeSp" to template.totalFontSizeSp.coerceIn(8f, 24f),
+
+        // Font styles
+        "titleBold" to template.titleBold,
+        "businessNameBold" to template.businessNameBold,
+        "bodyBold" to template.bodyBold,
+        "tableHeaderBold" to template.tableHeaderBold,
+        "totalBold" to template.totalBold,
+
+        // Layout
+        "logoPlacement" to template.logoPlacement,
+        "logoSizePt" to template.logoSizePt.coerceIn(18f, 96f),
+        "headerAlignment" to template.headerAlignment,
+        "invoiceNumberPlacement" to template.invoiceNumberPlacement,
+        "tableStyle" to template.tableStyle,
+
+        // Business information visibility
+        "showLogo" to template.showLogo,
+        "showBusinessName" to template.showBusinessName,
+        "showTagline" to template.showTagline,
+        "showAddress" to template.showAddress,
+        "showPhone" to template.showPhone,
+        "showWhatsapp" to template.showWhatsapp,
+        "showEmail" to template.showEmail,
+        "showWebsite" to template.showWebsite,
+        "showFacebook" to template.showFacebook,
+        "showInstagram" to template.showInstagram,
+        "showYoutube" to template.showYoutube,
+        "showTiktok" to template.showTiktok,
+        "showMaps" to template.showMaps,
+        "showTaxId" to template.showTaxId,
+
+        // Invoice content
+        "invoiceTitleText" to template.invoiceTitleText.trim()
+            .ifBlank { "INVOICE" }
+            .take(40),
+
+        "showCustomerSection" to template.showCustomerSection,
+        "showPaymentInfo" to template.showPaymentInfo,
+        "showItemSku" to template.showItemSku,
+        "showItemDiscount" to template.showItemDiscount,
+        "showNotes" to template.showNotes,
+        "showFooter" to template.showFooter,
+
+        // Footer
+        "termsAndConditions" to template.termsAndConditions.trim().take(800),
+        "thankYouMessage" to template.thankYouMessage.trim().take(200),
+        "footerCustomText" to template.footerCustomText.trim().take(240),
+        "footerAlignment" to template.footerAlignment,
+
+        // QR
+        "includeDynamicBusinessQr" to template.includeDynamicBusinessQr,
+        "qrCaption" to template.qrCaption.trim().take(80),
+        "qrSizePt" to template.qrSizePt.coerceIn(36f, 100f),
+
+        "updatedAt" to FieldValue.serverTimestamp()
+    )
+
+    if (isCreate) {
+        map["createdAt"] = FieldValue.serverTimestamp()
+    }
+
+    return map
+}
+
+suspend fun saveInvoiceTemplate(
+    business: Business,
+    template: InvoiceTemplate,
+    existingTemplates: List<InvoiceTemplate> = emptyList()
+): Result<String> {
+
+    val col = bizRef(business.id).collection("invoiceTemplates")
+    val isCreate = template.id.isBlank()
+
+    val ref = if (isCreate) {
+        col.document()
+    } else {
+        col.document(template.id)
+    }
+
+    return try {
+        val currentUid = requireUserId()
+
+        require(business.id.isNotBlank()) {
+            "Business ID is missing."
+        }
+
+        require(business.ownerId.isNotBlank()) {
+            "Business owner ID is missing."
+        }
+
+        val payload = invoiceTemplatePayload(
+            business = business,
+            template = template,
+            isCreate = isCreate,
+            currentUid = currentUid
+        )
+
+        val batch = db.batch()
+
+        // Remove default status from other templates first.
+        if (template.isDefault) {
+            existingTemplates
+                .filter { it.id.isNotBlank() && it.id != ref.id && it.isDefault }
+                .forEach { other ->
                     batch.update(
-                        col.document(t.id),
-                        mapOf("isDefault" to shouldBeDefault, "updatedAt" to FieldValue.serverTimestamp())
+                        col.document(other.id),
+                        mapOf(
+                            "isDefault" to false,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+        }
+
+        if (isCreate) {
+            batch.set(ref, payload)
+        } else {
+            // Preserve immutable business ownership fields.
+            payload.remove("businessId")
+            payload.remove("ownerId")
+            payload.remove("memberUids")
+
+            batch.update(ref, payload)
+        }
+
+        batch.commit().await()
+
+        Result.success(ref.id)
+
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(
+            e,
+            if (isCreate) OperationType.CREATE else OperationType.UPDATE,
+            ref.path
+        )
+        Result.failure(e)
+    }
+}
+
+suspend fun setDefaultInvoiceTemplate(
+    business: Business,
+    templateId: String,
+    existingTemplates: List<InvoiceTemplate>
+): Result<Unit> {
+
+    val col = bizRef(business.id).collection("invoiceTemplates")
+
+    return try {
+        requireUserId()
+
+        require(templateId.isNotBlank()) {
+            "Template ID is missing."
+        }
+
+        require(existingTemplates.any { it.id == templateId }) {
+            "Selected invoice template was not found."
+        }
+
+        val batch = db.batch()
+
+        existingTemplates
+            .filter { it.id.isNotBlank() }
+            .forEach { template ->
+                val shouldBeDefault = template.id == templateId
+
+                if (template.isDefault != shouldBeDefault) {
+                    batch.update(
+                        col.document(template.id),
+                        mapOf(
+                            "isDefault" to shouldBeDefault,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
                     )
                 }
             }
-            batch.commit().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, "${col.path}/$templateId")
-            Result.failure(e)
-        }
-    }
 
-    suspend fun deleteInvoiceTemplate(businessId: String, templateId: String): Result<Unit> {
-        val path = "businesses/$businessId/invoiceTemplates/$templateId"
-        return try {
-            requireUserId()
-            db.document(path).delete().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, path)
-            Result.failure(e)
-        }
+        batch.commit().await()
+
+        Result.success(Unit)
+
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(
+            e,
+            OperationType.UPDATE,
+            "${col.path}/$templateId"
+        )
+        Result.failure(e)
     }
+}
+
+suspend fun deleteInvoiceTemplate(
+    businessId: String,
+    templateId: String
+): Result<Unit> {
+
+    val path = "businesses/$businessId/invoiceTemplates/$templateId"
+
+    return try {
+        requireUserId()
+
+        require(businessId.isNotBlank()) {
+            "Business ID is missing."
+        }
+
+        require(templateId.isNotBlank()) {
+            "Template ID is missing."
+        }
+
+        db.document(path).delete().await()
+
+        Result.success(Unit)
+
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        handleFirestoreError(
+            e,
+            OperationType.DELETE,
+            path
+        )
+        Result.failure(e)
+    }
+}
+
 
     // -------------------- Public Business Profile Projection --------------------
 
@@ -342,6 +503,7 @@ class PublicPagesAndTemplatesRepository(
                     buildPublicBusinessProjection(updatedBiz, newPublicId)
                 )
             }
+
             batch.commit().await()
             Result.success(newPublicId)
         } catch (e: CancellationException) {
