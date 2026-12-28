@@ -114,14 +114,20 @@ class AdminRepository(
     }
 
     suspend fun upsertPlan(plan: SubscriptionPlan): Result<Unit> = try {
-        val ref = db.collection("subscriptionPlans").document(plan.planCode)
+        require(auth.currentUser != null) { "Sign in as a verified Super Admin to manage subscription plans." }
+        val planCode = plan.planCode.trim().uppercase(Locale.US)
+        require(planCode in setOf("FREE", "PRO", "BUSINESS", "ENTERPRISE")) {
+            "Invalid plan code: $planCode"
+        }
+        val safeCurrency = plan.currency.trim().uppercase(Locale.US).ifBlank { "BDT" }.take(8)
+        val ref = db.collection("subscriptionPlans").document(planCode)
         ref.set(
             mapOf(
-                "planCode" to plan.planCode,
-                "name" to plan.name.trim().take(60),
+                "planCode" to planCode,
+                "name" to plan.name.trim().ifBlank { planCode }.take(60),
                 "monthlyPrice" to plan.monthlyPrice.coerceAtLeast(0.0),
                 "yearlyPrice" to plan.yearlyPrice.coerceAtLeast(0.0),
-                "currency" to plan.currency.ifBlank { "BDT" },
+                "currency" to safeCurrency,
                 "productLimit" to plan.productLimit.coerceAtLeast(1L),
                 "staffLimit" to plan.staffLimit.coerceAtLeast(1L),
                 "monthlyPdfLimit" to plan.monthlyPdfLimit.coerceAtLeast(1L),
@@ -133,7 +139,7 @@ class AdminRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             )
         ).await()
-        recordAdminAudit("", "PLAN_UPDATED", "Updated plan ${plan.planCode} (${plan.currency} ${plan.monthlyPrice}/mo)")
+        recordAdminAudit("", "PLAN_UPDATED", "Updated plan $planCode ($safeCurrency ${plan.monthlyPrice}/mo)")
         Result.success(Unit)
     } catch (e: CancellationException) {
         throw e

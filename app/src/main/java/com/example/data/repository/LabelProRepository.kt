@@ -54,7 +54,6 @@ class LabelProRepository(
     }
 
     companion object {
-        private const val PLATFORM_OWNER_EMAIL = "ag.developer.co@gmail.com"
         fun currentPeriodKey(): String =
             SimpleDateFormat("yyyy-MM", Locale.US).format(Date())
     }
@@ -64,60 +63,67 @@ class LabelProRepository(
             ?: error("User must be signed in with Google before accessing Firestore.")
 
     /**
-     * Spark-compatible UI authorization check. Firestore Security Rules remain the
-     * actual authority: permanent owner email OR verified active UID/email record.
+     * Verifies all pillars enforced by Firestore Security Rules `isPlatformAdmin()`:
+     *  1. Authenticated Firebase Auth user
+     *  2. Verified email in the ID token (`email_verified == true`)
+     *  3. Custom claim `superAdmin == true` in the ID token
+     *  4. Active `platformAdmins/{uid}` record (`role: super_admin`, `status: active`)
      */
     suspend fun verifyPlatformAdminSession(forceRefresh: Boolean = false): AdminAuthStatus {
         val user = auth.currentUser
             ?: return AdminAuthStatus(detail = "Not signed in.")
         return try {
-            // Refresh the ID token when requested so email_verified in Rules is current.
             val token = user.getIdToken(forceRefresh).await()
-            val tokenVerified = token.claims["email_verified"] == true || user.isEmailVerified
+            val tokenVerified = token.claims["email_verified"] == true
+            val hasClaim = token.claims["superAdmin"] == true
             val email = user.email.orEmpty().trim().lowercase()
-            val isOwner = tokenVerified && email == PLATFORM_OWNER_EMAIL
-            if (isOwner) {
-                return AdminAuthStatus(
-                    isAuthorized = true,
-                    isEmailVerified = true,
-                    hasActiveRecord = true,
-                    recordStatus = "active",
-                    recordRole = "super_admin",
-                    isBootstrapOwner = true,
-                    detail = "Verified permanent Platform Owner. Firestore Rules authorize this account directly."
-                )
-            }
 
             val doc = db.collection("platformAdmins").document(user.uid).get().await()
             val status = doc.getString("status").orEmpty()
             val role = doc.getString("role").orEmpty()
             val recordUid = doc.getString("uid").orEmpty()
             val recordEmail = doc.getString("email").orEmpty().trim().lowercase()
-            val active = doc.exists() && tokenVerified &&
-                recordUid == user.uid && recordEmail == email &&
-                status.equals("active", true) && role.equals("super_admin", true)
+            val isBootstrapOwner = doc.getBoolean("isBootstrapOwner") == true
+            val uidMatches = recordUid.isBlank() || recordUid == user.uid
+            val emailMatches = recordEmail.isBlank() || recordEmail == email
+            val hasActiveRecord = doc.exists() &&
+                uidMatches &&
+                emailMatches &&
+                status.equals("active", ignoreCase = true) &&
+                role.equals("super_admin", ignoreCase = true)
+
+            val authorized = tokenVerified && hasClaim && hasActiveRecord
             val detail = when {
-                !tokenVerified -> "Verify your Firebase account email before requesting Super Admin access."
-                active -> "Verified Super Admin. Access is based on the active UID/email Firestore record."
-                !doc.exists() -> "No admin approval exists for this UID. Share your Firebase UID and verified email with the Platform Owner."
-                recordUid != user.uid || recordEmail != email -> "Admin record identity does not match this signed-in account. Contact the Platform Owner."
-                else -> "Admin access is ${status.ifBlank { "inactive" }} (${role.ifBlank { "unknown role" }})."
+                !tokenVerified ->
+                    "Verify your Firebase account email before using Super Admin access."
+                !hasClaim ->
+                    "Missing required 'superAdmin: true' custom claim. Provision this account via Admin SDK (functions/scripts/bootstrap-super-admin.ts), then sign out and back in."
+                !doc.exists() ->
+                    "No platformAdmins record exists for this UID. Provision it via trusted Firebase Admin SDK tooling."
+                !uidMatches || !emailMatches ->
+                    "The platformAdmins record identity does not match this signed-in account."
+                !hasActiveRecord ->
+                    "Admin record is ${status.ifBlank { "inactive" }} (${role.ifBlank { "unknown role" }}). Both status 'active' and role 'super_admin' are required."
+                else ->
+                    "Verified Super Admin session (verified email, custom claim, and active platformAdmins record)."
             }
             AdminAuthStatus(
-                isAuthorized = active,
-                hasCustomClaim = false,
+                isAuthorized = authorized,
+                hasCustomClaim = hasClaim,
                 isEmailVerified = tokenVerified,
-                hasActiveRecord = active,
+                hasActiveRecord = hasActiveRecord,
                 recordStatus = status,
                 recordRole = role,
-                isBootstrapOwner = false,
+                isBootstrapOwner = isBootstrapOwner,
                 detail = detail
             )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            AdminAuthStatus(isEmailVerified = user.isEmailVerified,
-                detail = "Could not verify admin session: ${e.message ?: "unknown error"}")
+            AdminAuthStatus(
+                isEmailVerified = user.isEmailVerified,
+                detail = "Could not verify admin session: ${e.message ?: "unknown error"}"
+            )
         }
     }
 

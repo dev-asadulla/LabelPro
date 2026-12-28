@@ -693,7 +693,14 @@ class AppViewModel(
         viewModelScope.launch {
             adminRepo.upsertPlan(plan)
                 .onSuccess { emitMessage("Saved plan ${plan.name}.") }
-                .onFailure { emitMessage(it.userFriendlyMessage("Failed to save plan.")) }
+                .onFailure {
+                    emitMessage(
+                        it.userFriendlyMessage(
+                            fallback = "Failed to save plan.",
+                            permissionDeniedMessage = "Super Admin authorization required to manage global subscription plans (verified email, superAdmin custom claim, and active platformAdmins record)."
+                        )
+                    )
+                }
         }
     }
 

@@ -760,7 +760,23 @@ service cloud.firestore {
     }
 
     function isValidPlan(data) {
-      return data.planCode in ['FREE', 'PRO', 'BUSINESS', 'ENTERPRISE'] &&
+      return data.keys().hasOnly([
+               'planCode',
+               'name',
+               'monthlyPrice',
+               'yearlyPrice',
+               'currency',
+               'productLimit',
+               'staffLimit',
+               'monthlyPdfLimit',
+               'barcodeLimit',
+               'qrLimit',
+               'trialDays',
+               'visible',
+               'features',
+               'updatedAt'
+             ]) &&
+             data.planCode in ['FREE', 'PRO', 'BUSINESS', 'ENTERPRISE'] &&
              data.name is string &&
              data.name.size() >= 1 &&
              data.name.size() <= 60 &&
@@ -769,6 +785,7 @@ service cloud.firestore {
              data.yearlyPrice is number &&
              data.yearlyPrice >= 0 &&
              data.currency is string &&
+             data.currency.size() >= 1 &&
              data.currency.size() <= 8 &&
              data.productLimit is int &&
              data.productLimit >= 1 &&
@@ -1673,10 +1690,11 @@ service cloud.firestore {
     // =====================================================
 
     match /subscriptionPlans/{planId} {
-      allow get, list: if isSignedIn() && isActiveAccount();
+      allow get, list: if (isSignedIn() && isActiveAccount()) || isPlatformAdmin();
 
       allow create, update: if isPlatformAdmin() &&
                                isValidId(planId) &&
+                               incoming().planCode == planId &&
                                isValidPlan(incoming());
 
       allow delete: if isPlatformAdmin() && isValidId(planId);

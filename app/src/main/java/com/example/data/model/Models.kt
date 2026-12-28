@@ -206,7 +206,7 @@ data class PlatformAdminRecord(
     @ServerTimestamp val assignedAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null,
     @ServerTimestamp val revokedAt: Timestamp? = null,
-    // Legacy optional diagnostic fields; Spark-compatible authorization does not use custom claims.
+    // Optional diagnostic fields populated by trusted Admin SDK tooling.
     val claimVerified: Boolean? = null,
     val authDisabled: Boolean? = null,
     val emailVerified: Boolean? = null
@@ -246,7 +246,7 @@ data class UserNotification(
 
 data class AdminAuthStatus(
     val isAuthorized: Boolean = false,
-    // Retained for UI/API compatibility; Spark-compatible access does not use custom claims.
+    // True when the Firebase Auth ID token carries the `superAdmin: true` custom claim.
     val hasCustomClaim: Boolean = false,
     val isEmailVerified: Boolean = false,
     val hasActiveRecord: Boolean = false,

@@ -2284,3 +2284,109 @@ test("platformAdmins blocks all client-side grant/revoke writes including owner 
   });
   await assertFails(activeAdminDb.collection("platformAdmins").get());
 });
+
+test("subscriptionPlans enforces global Super Admin CRUD without business membership and rejects unauthorized or invalid writes", async () => {
+  const PLAN_ADMIN_UID = "plan_super_admin_1";
+  const NO_CLAIM_UID = "plan_admin_no_claim";
+  const REVOKED_UID = "plan_admin_revoked";
+  const WRONG_ROLE_UID = "plan_admin_wrong_role";
+  const SUSPENDED_USER_UID = "plan_suspended_user";
+
+  await seedPlatformAdmin(PLAN_ADMIN_UID, ADMIN_EMAIL);
+  await seedPlatformAdmin(NO_CLAIM_UID, "noclaim@example.com", { isBootstrapOwner: false });
+  await seedPlatformAdmin(REVOKED_UID, "revoked_plan@example.com", { status: "revoked", isBootstrapOwner: false });
+  await seedPlatformAdmin(WRONG_ROLE_UID, "wrongrole@example.com", { role: "staff", status: "active", isBootstrapOwner: false });
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(SUSPENDED_USER_UID).set({
+      userId: SUSPENDED_USER_UID,
+      email: "susp@example.com",
+      displayName: "Suspended",
+      preferredLanguage: "en",
+      accountStatus: "SUSPENDED",
+      createdAt: pastDate(5000),
+      updatedAt: pastDate(5000),
+    });
+  });
+
+  // Super Admin has NO business doc and NO users doc
+  const adminDb = testEnv
+    .authenticatedContext(PLAN_ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true, superAdmin: true })
+    .firestore();
+  const unverifiedClaimDb = testEnv
+    .authenticatedContext(PLAN_ADMIN_UID, { email: ADMIN_EMAIL, email_verified: false, superAdmin: true })
+    .firestore();
+  const ownerEmailNoClaimDb = testEnv
+    .authenticatedContext(NO_CLAIM_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const revokedAdminDb = testEnv
+    .authenticatedContext(REVOKED_UID, { email: "revoked_plan@example.com", email_verified: true, superAdmin: true })
+    .firestore();
+  const wrongRoleAdminDb = testEnv
+    .authenticatedContext(WRONG_ROLE_UID, { email: "wrongrole@example.com", email_verified: true, superAdmin: true })
+    .firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const suspendedDb = testEnv.authenticatedContext(SUSPENDED_USER_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const planPayload = (code, overrides = {}) => ({
+    planCode: code,
+    name: "Pro",
+    monthlyPrice: 990.5,
+    yearlyPrice: 9900.0,
+    currency: "BDT",
+    productLimit: 1000,
+    staffLimit: 5,
+    monthlyPdfLimit: 500,
+    barcodeLimit: 5000,
+    qrLimit: 5000,
+    trialDays: 14,
+    visible: true,
+    features: ["Bulk PDF", "Custom QR"],
+    updatedAt: pastDate(1000),
+    ...overrides,
+  });
+
+  // Normal business owners create separate businesses (cross-tenant isolation check)
+  await assertSucceeds(aliceDb.collection("businesses").doc("biz_a").set(validBusinessPayload(ALICE_UID)));
+  await assertSucceeds(bobDb.collection("businesses").doc("biz_b").set(validBusinessPayload(BOB_UID)));
+  await assertFails(aliceDb.collection("businesses").doc("biz_b").get());
+
+  // Authorized Super Admin succeeds on global CREATE, READ, LIST, UPDATE, DELETE without business membership
+  await assertSucceeds(adminDb.collection("subscriptionPlans").doc("FREE").set(planPayload("FREE", { name: "Free", monthlyPrice: 0, yearlyPrice: 0 })));
+  await assertSucceeds(adminDb.collection("subscriptionPlans").doc("PRO").set(planPayload("PRO")));
+  await assertSucceeds(adminDb.collection("subscriptionPlans").doc("PRO").get());
+  await assertSucceeds(adminDb.collection("subscriptionPlans").get());
+  await assertSucceeds(adminDb.collection("subscriptionPlans").doc("PRO").update({ monthlyPrice: 1200, updatedAt: pastDate(500) }));
+  await assertSucceeds(adminDb.collection("subscriptionPlans").doc("ENTERPRISE").set(planPayload("ENTERPRISE", { name: "Enterprise" })));
+  await assertSucceeds(adminDb.collection("subscriptionPlans").doc("ENTERPRISE").delete());
+
+  // Active business user can READ/LIST global plans, cannot CREATE/UPDATE/DELETE
+  await assertSucceeds(aliceDb.collection("subscriptionPlans").doc("PRO").get());
+  await assertSucceeds(aliceDb.collection("subscriptionPlans").get());
+  await assertFails(aliceDb.collection("subscriptionPlans").doc("BUSINESS").set(planPayload("BUSINESS", { name: "Business" })));
+  await assertFails(aliceDb.collection("subscriptionPlans").doc("PRO").update({ monthlyPrice: 0, updatedAt: pastDate(400) }));
+  await assertFails(aliceDb.collection("subscriptionPlans").doc("PRO").delete());
+
+  // Unauthenticated and suspended users are denied reads and writes
+  await assertFails(unauthDb.collection("subscriptionPlans").doc("PRO").get());
+  await assertFails(suspendedDb.collection("subscriptionPlans").doc("PRO").get());
+  await assertFails(suspendedDb.collection("subscriptionPlans").get());
+  await assertFails(suspendedDb.collection("subscriptionPlans").doc("PRO").update({ monthlyPrice: 0, updatedAt: pastDate(400) }));
+
+  // Missing claim, unverified email, revoked status, and wrong role are all denied writes
+  await assertFails(ownerEmailNoClaimDb.collection("subscriptionPlans").doc("BUSINESS").set(planPayload("BUSINESS")));
+  await assertFails(unverifiedClaimDb.collection("subscriptionPlans").doc("BUSINESS").set(planPayload("BUSINESS")));
+  await assertFails(revokedAdminDb.collection("subscriptionPlans").doc("PRO").update({ monthlyPrice: 0, updatedAt: pastDate(400) }));
+  await assertFails(revokedAdminDb.collection("subscriptionPlans").doc("PRO").delete());
+  await assertFails(wrongRoleAdminDb.collection("subscriptionPlans").doc("BUSINESS").set(planPayload("BUSINESS")));
+
+  // Hardened schema checks reject mismatched planCode, empty currency, extra fields, negative price, future timestamp
+  await assertFails(adminDb.collection("subscriptionPlans").doc("BUSINESS").set(planPayload("PRO")));
+  await assertFails(adminDb.collection("subscriptionPlans").doc("BUSINESS").set(planPayload("BUSINESS", { currency: "" })));
+  await assertFails(adminDb.collection("subscriptionPlans").doc("BUSINESS").set(planPayload("BUSINESS", { id: "BUSINESS" })));
+  await assertFails(adminDb.collection("subscriptionPlans").doc("BUSINESS").set(planPayload("BUSINESS", { monthlyPrice: -1 })));
+  await assertFails(adminDb.collection("subscriptionPlans").doc("BUSINESS").set(planPayload("BUSINESS", { updatedAt: new Date(Date.now() + 60000) })));
+});
+

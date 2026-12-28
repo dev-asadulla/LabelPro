@@ -75,7 +75,8 @@ internal fun LazyListScope.superAdminManagementSection(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StatusPill(if (authStatus.isEmailVerified) "Email verified" else "Unverified", if (authStatus.isEmailVerified) Emerald600 else Crimson600)
-                    StatusPill(if (authStatus.hasActiveRecord) "Admin active" else if (authStatus.isBootstrapOwner) "Owner" else "No approval", if (authStatus.isAuthorized) Emerald600 else Crimson600)
+                    StatusPill(if (authStatus.hasCustomClaim) "Claim verified" else "No claim", if (authStatus.hasCustomClaim) Emerald600 else Crimson600)
+                    StatusPill(if (authStatus.hasActiveRecord) "Admin active" else "No approval", if (authStatus.hasActiveRecord) Emerald600 else Crimson600)
                 }
                 Text(authStatus.detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

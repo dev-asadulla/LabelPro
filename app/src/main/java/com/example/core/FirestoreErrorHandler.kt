@@ -60,13 +60,16 @@ fun handleFirestoreError(
     return jsonString
 }
 
-fun Throwable.userFriendlyMessage(fallback: String = "Operation failed. Please try again."): String {
+fun Throwable.userFriendlyMessage(
+    fallback: String = "Operation failed. Please try again.",
+    permissionDeniedMessage: String = "You do not have permission for this workspace action."
+): String {
     val firestoreErr = generateSequence(this) { it.cause }
         .filterIsInstance<FirebaseFirestoreException>()
         .firstOrNull()
     return when {
         firestoreErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-            "You do not have permission for this workspace action."
+            permissionDeniedMessage
         firestoreErr?.code == FirebaseFirestoreException.Code.UNAVAILABLE ->
             "Network unavailable. Changes will sync when reconnected."
         else -> firestoreErr?.message?.takeIf { it.isNotBlank() } ?: message?.takeIf { it.isNotBlank() } ?: fallback
