@@ -821,6 +821,15 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
+    function optHexOk(v) {
+      return v == '' ||
+             (v is string && v.matches('^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$'));
+    }
+
+    function optStrOk(v, maxLen) {
+      return v is string && v.size() <= maxLen;
+    }
+
     function isValidInvoiceTemplate(data, bizId) {
       return data.businessId == bizId &&
              data.ownerId is string &&
@@ -829,34 +838,34 @@ service cloud.firestore {
              data.name is string &&
              data.name.size() >= 1 &&
              data.name.size() <= 80 &&
-             isOptionalBool(data, 'isDefault') &&
-             isOptionalString(data, 'layoutPreset', 40) &&
-             (!('paperSize' in data) || data.paperSize in ['A4', 'THERMAL_80MM', 'THERMAL_58MM']) &&
-             isOptionalHex(data, 'primaryColorHex') &&
-             isOptionalHex(data, 'secondaryColorHex') &&
-             isOptionalHex(data, 'headerBgHex') &&
-             isOptionalHex(data, 'tableHeaderBgHex') &&
-             isOptionalHex(data, 'tableRowBgHex') &&
-             isOptionalHex(data, 'textColorHex') &&
-             isOptionalHex(data, 'totalHighlightHex') &&
-             isOptionalHex(data, 'borderColorHex') &&
-             isOptionalHex(data, 'footerBgHex') &&
-             isOptionalString(data, 'titleFont', 32) &&
-             isOptionalString(data, 'businessNameFont', 32) &&
-             isOptionalString(data, 'bodyFont', 32) &&
-             isOptionalString(data, 'tableFont', 32) &&
-             isOptionalString(data, 'totalFont', 32) &&
-             isOptionalString(data, 'logoPlacement', 24) &&
-             isOptionalString(data, 'headerAlignment', 16) &&
-             isOptionalString(data, 'invoiceNumberPlacement', 24) &&
-             isOptionalString(data, 'tableStyle', 24) &&
-             isOptionalString(data, 'invoiceTitleText', 40) &&
-             isOptionalString(data, 'termsAndConditions', 800) &&
-             isOptionalString(data, 'thankYouMessage', 200) &&
-             isOptionalString(data, 'footerCustomText', 240) &&
-             isOptionalString(data, 'footerAlignment', 16) &&
-             isOptionalString(data, 'qrCaption', 80) &&
-             isOptionalBool(data, 'includeDynamicBusinessQr') &&
+             data.get('isDefault', false) is bool &&
+             optStrOk(data.get('layoutPreset', ''), 40) &&
+             data.get('paperSize', 'A4') in ['A4', 'THERMAL_80MM', 'THERMAL_58MM'] &&
+             optHexOk(data.get('primaryColorHex', '')) &&
+             optHexOk(data.get('secondaryColorHex', '')) &&
+             optHexOk(data.get('headerBgHex', '')) &&
+             optHexOk(data.get('tableHeaderBgHex', '')) &&
+             optHexOk(data.get('tableRowBgHex', '')) &&
+             optHexOk(data.get('textColorHex', '')) &&
+             optHexOk(data.get('totalHighlightHex', '')) &&
+             optHexOk(data.get('borderColorHex', '')) &&
+             optHexOk(data.get('footerBgHex', '')) &&
+             optStrOk(data.get('titleFont', ''), 32) &&
+             optStrOk(data.get('businessNameFont', ''), 32) &&
+             optStrOk(data.get('bodyFont', ''), 32) &&
+             optStrOk(data.get('tableFont', ''), 32) &&
+             optStrOk(data.get('totalFont', ''), 32) &&
+             optStrOk(data.get('logoPlacement', ''), 24) &&
+             optStrOk(data.get('headerAlignment', ''), 16) &&
+             optStrOk(data.get('invoiceNumberPlacement', ''), 24) &&
+             optStrOk(data.get('tableStyle', ''), 24) &&
+             optStrOk(data.get('invoiceTitleText', ''), 40) &&
+             optStrOk(data.get('termsAndConditions', ''), 800) &&
+             optStrOk(data.get('thankYouMessage', ''), 200) &&
+             optStrOk(data.get('footerCustomText', ''), 240) &&
+             optStrOk(data.get('footerAlignment', ''), 16) &&
+             optStrOk(data.get('qrCaption', ''), 80) &&
+             data.get('includeDynamicBusinessQr', false) is bool &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }

@@ -1939,11 +1939,67 @@ test("Invoice templates enforce tenant isolation and OWNER-only writes", async (
     layoutPreset: "PREMIUM_CORPORATE",
     paperSize: "A4",
     primaryColorHex: "#1E3A8A",
+    secondaryColorHex: "#0F172A",
+    headerBgHex: "#1E3A8A",
+    tableHeaderBgHex: "#1E3A8A",
+    tableRowBgHex: "#F1F5F9",
+    textColorHex: "#0F172A",
+    totalHighlightHex: "#1D4ED8",
+    borderColorHex: "#94A3B8",
+    footerBgHex: "#FFFFFF",
+    titleFont: "PLUS_JAKARTA_SANS",
+    businessNameFont: "PLUS_JAKARTA_SANS",
+    bodyFont: "NOTO_SANS_BENGALI",
+    tableFont: "NOTO_SANS_BENGALI",
+    totalFont: "PLUS_JAKARTA_SANS",
+    titleFontSizeSp: 20,
+    businessNameFontSizeSp: 17,
+    bodyFontSizeSp: 9.5,
+    tableFontSizeSp: 9.0,
+    totalFontSizeSp: 12,
+    titleBold: true,
+    businessNameBold: true,
+    bodyBold: false,
+    tableHeaderBold: true,
+    totalBold: true,
+    logoPlacement: "LEFT",
+    logoSizePt: 44,
+    headerAlignment: "LEFT",
+    invoiceNumberPlacement: "TOP_RIGHT",
+    tableStyle: "STRIPED",
+    showLogo: true,
+    showBusinessName: true,
+    showTagline: true,
+    showAddress: true,
+    showPhone: true,
+    showWhatsapp: true,
+    showEmail: true,
+    showWebsite: true,
+    showFacebook: false,
+    showInstagram: false,
+    showYoutube: false,
+    showTiktok: false,
+    showMaps: false,
+    showTaxId: true,
+    invoiceTitleText: "INVOICE",
+    showCustomerSection: true,
+    showPaymentInfo: true,
+    showItemSku: true,
+    showItemDiscount: true,
+    showNotes: true,
+    showFooter: true,
+    termsAndConditions: "Goods once sold are not returnable.",
+    thankYouMessage: "Thank you for your business!",
+    footerCustomText: "Powered by Apex",
+    footerAlignment: "CENTER",
     includeDynamicBusinessQr: true,
+    qrCaption: "Scan for business profile & contact",
+    qrSizePt: 62,
     createdAt: ts,
     updatedAt: ts,
   };
 
+  // Full 65-field create (exact repository payload shape) must stay under Firestore's 1,000-expression limit
   await assertSucceeds(tplRef.set(payload));
   await assertSucceeds(staffDb.collection("businesses").doc("biz_tpl").collection("invoiceTemplates").doc("tpl_1").get());
   await assertFails(outsiderDb.collection("businesses").doc("biz_tpl").collection("invoiceTemplates").doc("tpl_1").get());
@@ -1951,7 +2007,30 @@ test("Invoice templates enforce tenant isolation and OWNER-only writes", async (
     staffDb.collection("businesses").doc("biz_tpl").collection("invoiceTemplates").doc("tpl_1").update({ name: "Hijack", updatedAt: pastDate(500) })
   );
   await assertFails(staffDb.collection("businesses").doc("biz_tpl").collection("invoiceTemplates").doc("tpl_1").delete());
+
+  // Both short update and full repository batch update must succeed
   await assertSucceeds(tplRef.update({ name: "Corporate Updated", updatedAt: pastDate(400) }));
+  const fullUpdate = { ...payload, name: "Corporate Full Update", updatedAt: pastDate(300) };
+  delete fullUpdate.businessId;
+  delete fullUpdate.ownerId;
+  delete fullUpdate.createdAt;
+  await assertSucceeds(tplRef.update(fullUpdate));
+
+  // Batch create new default template + unset previous default
+  const col = ownerDb.collection("businesses").doc("biz_tpl").collection("invoiceTemplates");
+  const batch = ownerDb.batch();
+  batch.set(col.doc("tpl_2"), { ...payload, name: "Second Default", isDefault: true, updatedAt: pastDate(200), createdAt: pastDate(200) });
+  batch.update(tplRef, { isDefault: false, updatedAt: pastDate(200) });
+  await assertSucceeds(batch.commit());
+
+  // Validation remains strictly enforced on invalid hex, string length, bool type, paperSize, and future timestamps
+  await assertFails(col.doc("tpl_bad_hex").set({ ...payload, footerBgHex: "not-a-hex" }));
+  await assertFails(col.doc("tpl_bad_hex_type").set({ ...payload, primaryColorHex: 12345 }));
+  await assertFails(col.doc("tpl_bad_str").set({ ...payload, termsAndConditions: "x".repeat(801) }));
+  await assertFails(col.doc("tpl_bad_bool").set({ ...payload, isDefault: "true" }));
+  await assertFails(col.doc("tpl_bad_paper").set({ ...payload, paperSize: "LETTER" }));
+  await assertFails(col.doc("tpl_future_ts").set({ ...payload, updatedAt: new Date(Date.now() + 60000) }));
+  await assertFails(outsiderDb.collection("businesses").doc("biz_tpl").collection("invoiceTemplates").doc("tpl_out").set(payload));
 });
 
 test("publicBusinesses enforces non-enumeration, strict allowlist, URL safety, and owner-only writes", async () => {
