@@ -27,6 +27,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.core.signOutSafely
 import com.example.data.repository.AdminRepository
 import com.example.data.repository.LabelProRepository
+import com.example.data.repository.ReviewRepository
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.MainShell
 import com.example.ui.state.AppViewModel
@@ -100,6 +101,7 @@ private fun LabelProAppRoot(activity: ComponentActivity) {
                         AppViewModel(
                             repo = LabelProRepository(db),
                             adminRepo = AdminRepository(db),
+                            reviewRepo = ReviewRepository(db),
                             currentUserId = user.uid,
                             currentUserEmail = user.email.orEmpty(),
                             currentUserDisplayName = user.displayName.orEmpty(),

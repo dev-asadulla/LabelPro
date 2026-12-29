@@ -4,6 +4,7 @@ const {
   assertSucceeds,
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
+const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
 let testEnv;
@@ -2466,3 +2467,438 @@ test("Claim without platformAdmins doc is denied globally; active Super Admin re
   );
 });
 
+test("Full savePublicBusinessSettings atomic batch succeeds for Owner and enforces strict rules", async () => {
+  const ownerDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const managerDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const bizRef = ownerDb.collection("businesses").doc("biz_full_pub");
+  const pubId = "FullPubId1234567890abc";
+  const newPubId = "NewPubId0987654321wxyz";
+  const ts = pastDate(2000);
+
+  await assertSucceeds(
+    bizRef.set({
+      ...validBusinessPayload(ALICE_UID),
+      memberUids: [ALICE_UID, BOB_UID],
+      memberRoles: { [BOB_UID]: "MANAGER" },
+    })
+  );
+
+  const fullConfig = {
+    whatsappDefaultMessage: "Hello! I would like to inquire about your products.",
+    primaryHex: "#0EA5E9",
+    secondaryHex: "#0F172A",
+    accentHex: "#10B981",
+    showLogo: true,
+    showTagline: true,
+    showDescription: true,
+    showAddress: true,
+    showPhone: true,
+    showWhatsapp: true,
+    showEmail: true,
+    showWebsite: true,
+    showFacebook: true,
+    showInstagram: true,
+    showYoutube: true,
+    showTiktok: true,
+    showMessenger: true,
+    showMaps: true,
+    showProductPriceDefault: true,
+    showProductAvailabilityDefault: true,
+    showProductBatchDefault: false,
+    showProductMfgDefault: false,
+    showProductExpiryDefault: false,
+  };
+
+  const bizUpdate = (targetPubId, overrides = {}) => ({
+    tagline: "Quality labels",
+    description: "Retail & wholesale label supplies",
+    logoDataUrl: "",
+    phone: "+8801700000000",
+    whatsapp: "+8801700000000",
+    email: "owner@example.com",
+    address: "123 Main Street, Dhaka",
+    website: "https://example.com",
+    facebookUrl: "https://facebook.com/example",
+    instagramUrl: "https://instagram.com/example",
+    youtubeUrl: "https://youtube.com/@example",
+    tiktokUrl: "https://tiktok.com/@example",
+    messengerUrl: "https://m.me/example",
+    mapsUrl: "https://maps.google.com/?q=dhaka",
+    publicProfileEnabled: true,
+    publicBusinessId: targetPubId,
+    publicBaseDomain: "https://labelpro-business.web.app",
+    publicProductsEnabled: true,
+    publicPageConfig: fullConfig,
+    updatedAt: pastDate(1000),
+    ...overrides,
+  });
+
+  const pubDoc = (targetPubId, overrides = {}) => ({
+    publicBusinessId: targetPubId,
+    businessId: "biz_full_pub",
+    ownerId: ALICE_UID,
+    enabled: true,
+    name: "Alice Store",
+    tagline: "Quality labels",
+    description: "Retail & wholesale label supplies",
+    logoDataUrl: "",
+    address: "123 Main Street, Dhaka",
+    city: "Dhaka",
+    country: "Bangladesh",
+    phone: "+8801700000000",
+    whatsapp: "+8801700000000",
+    whatsappDefaultMessage: "Hello! I would like to inquire about your products.",
+    email: "owner@example.com",
+    website: "https://example.com",
+    facebookUrl: "https://facebook.com/example",
+    instagramUrl: "https://instagram.com/example",
+    youtubeUrl: "https://youtube.com/@example",
+    tiktokUrl: "https://tiktok.com/@example",
+    messengerUrl: "https://m.me/example",
+    mapsUrl: "https://maps.google.com/?q=dhaka",
+    primaryHex: "#0EA5E9",
+    secondaryHex: "#0F172A",
+    accentHex: "#10B981",
+    showLogo: true,
+    showTagline: true,
+    showDescription: true,
+    showAddress: true,
+    showPhone: true,
+    showWhatsapp: true,
+    showEmail: true,
+    showWebsite: true,
+    showFacebook: true,
+    showInstagram: true,
+    showYoutube: true,
+    showTiktok: true,
+    showMessenger: true,
+    showMaps: true,
+    updatedAt: pastDate(1000),
+    ...overrides,
+  });
+
+  // 1. Legitimate OWNER atomic batch (initial save)
+  const initialBatch = ownerDb.batch();
+  initialBatch.update(bizRef, bizUpdate(pubId));
+  initialBatch.set(ownerDb.collection("publicBusinesses").doc(pubId), pubDoc(pubId));
+  await assertSucceeds(initialBatch.commit());
+
+  // 2. Subsequent save preserves publicBusinessId and persists values
+  const secondBatch = ownerDb.batch();
+  secondBatch.update(bizRef, bizUpdate(pubId, { tagline: "Updated tagline" }));
+  secondBatch.set(ownerDb.collection("publicBusinesses").doc(pubId), pubDoc(pubId, { tagline: "Updated tagline" }));
+  await assertSucceeds(secondBatch.commit());
+  const reloadedBiz = await bizRef.get();
+  assert.equal(reloadedBiz.data().publicBusinessId, pubId);
+  assert.equal(reloadedBiz.data().tagline, "Updated tagline");
+
+  // 3. Unauthorized MANAGER and outsider cannot save public profile settings
+  await assertFails(managerDb.collection("businesses").doc("biz_full_pub").update(bizUpdate(pubId)));
+  await assertFails(outsiderDb.collection("businesses").doc("biz_full_pub").update(bizUpdate(pubId)));
+
+  // 4. Invalid publicPageConfig values remain rejected (extra key, non-bool toggle, invalid hex)
+  await assertFails(bizRef.update(bizUpdate(pubId, { publicPageConfig: { ...fullConfig, extra: true } })));
+  await assertFails(bizRef.update(bizUpdate(pubId, { publicPageConfig: { ...fullConfig, showLogo: "yes" } })));
+  await assertFails(bizRef.update(bizUpdate(pubId, { publicPageConfig: { ...fullConfig, primaryHex: "not-a-hex" } })));
+  await assertFails(bizRef.update(bizUpdate(pubId, { website: "https://example.com/" + "a".repeat(240) })));
+  await assertFails(bizRef.update(bizUpdate(pubId, { publicBaseDomain: "javascript:alert(1)" })));
+  await assertFails(bizRef.update({ ownerId: BOB_UID, updatedAt: pastDate(500) }));
+  await assertFails(bizRef.update({ status: "SUSPENDED", updatedAt: pastDate(500) }));
+
+  // 5. Regenerating publicBusinessId deletes old projection and creates new one atomically
+  const regenBatch = ownerDb.batch();
+  regenBatch.update(bizRef, bizUpdate(newPubId, { updatedAt: pastDate(500) }));
+  regenBatch.delete(ownerDb.collection("publicBusinesses").doc(pubId));
+  regenBatch.set(ownerDb.collection("publicBusinesses").doc(newPubId), pubDoc(newPubId, { updatedAt: pastDate(500) }));
+  await assertSucceeds(regenBatch.commit());
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const oldSnap = await ctx.firestore().collection("publicBusinesses").doc(pubId).get();
+    assert.equal(oldSnap.exists, false);
+  });
+  assert.equal((await ownerDb.collection("publicBusinesses").doc(newPubId).get()).data().ownerId, ALICE_UID);
+
+  // 6. Existing publicPageConfig remains intact after unrelated business setting updates
+  await assertSucceeds(
+    bizRef.update({
+      name: "Alice Store Renamed",
+      updatedAt: pastDate(200),
+    })
+  );
+  assert.equal((await bizRef.get()).data().publicBusinessId, newPubId);
+  assert.equal(ts instanceof Date, true);
+});
+
+test("Full bulkSyncPublicProducts batch and dynamic QR save enforce role & field rules", async () => {
+  const ownerDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const viewerDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const outsiderDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const bizId = "biz_sync_qr";
+  const prodId = "prod_sync_1";
+  const pubProdId = "PubProdSync1234567890ab";
+  const qrId = "qr_sync_1";
+  const bizRef = ownerDb.collection("businesses").doc(bizId);
+  const ts = pastDate(3000);
+
+  await assertSucceeds(
+    bizRef.set({
+      ...validBusinessPayload(ALICE_UID),
+      memberUids: [ALICE_UID, BOB_UID],
+      memberRoles: { [BOB_UID]: "VIEWER" },
+      publicProductsEnabled: true,
+    })
+  );
+  await assertSucceeds(
+    bizRef.collection("products").doc(prodId).set({
+      ...validProductPayload(bizId, ALICE_UID, { memberUids: [ALICE_UID, BOB_UID] }),
+      publicProductEnabled: true,
+      publicProductId: "",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  const pubProdPayload = {
+    productPublicId: pubProdId,
+    businessPublicId: "PubBizSync1234567890abc",
+    businessId: bizId,
+    ownerId: ALICE_UID,
+    enabled: true,
+    businessName: "Alice Store",
+    businessLogoDataUrl: "",
+    businessPrimaryHex: "#0EA5E9",
+    businessAccentHex: "#10B981",
+    businessPhone: "+8801700000000",
+    businessWhatsapp: "+8801700000000",
+    businessWebsite: "https://example.com",
+    businessFacebookUrl: "https://facebook.com/example",
+    whatsappOrderEnabled: true,
+    name: "Organic Green Tea",
+    description: "Premium tea",
+    imageDataUrl: "",
+    sku: "LP-000001",
+    barcode: "2001234567890",
+    category: "Beverages",
+    brand: "Alice",
+    variants: ["100g", "250g"],
+    unit: "box",
+    currency: "BDT",
+    sellingPrice: 185,
+    discountPercent: 0,
+    inStock: true,
+    batchNumber: "",
+    mfgDate: "",
+    expiryDate: "",
+    showPrice: true,
+    showAvailability: true,
+    showBatch: false,
+    showMfgDate: false,
+    showExpiryDate: false,
+    updatedAt: pastDate(1000),
+  };
+
+  // Owner bulk sync batch succeeds
+  const syncBatch = ownerDb.batch();
+  syncBatch.update(bizRef.collection("products").doc(prodId), {
+    publicProductId: pubProdId,
+    updatedAt: pastDate(1000),
+  });
+  syncBatch.set(ownerDb.collection("publicProducts").doc(pubProdId), pubProdPayload);
+  await assertSucceeds(syncBatch.commit());
+
+  // Viewer & outsider cannot write publicProducts
+  await assertFails(viewerDb.collection("publicProducts").doc(pubProdId).set(pubProdPayload));
+  await assertFails(outsiderDb.collection("publicProducts").doc(pubProdId).set(pubProdPayload));
+
+  // Owner can create & update dynamic QR without losing immutable fields
+  const qrRef = bizRef.collection("dynamicQrs").doc(qrId);
+  await assertSucceeds(qrRef.set(validQrPayload(bizId, ALICE_UID, [ALICE_UID, BOB_UID])));
+  await assertSucceeds(
+    qrRef.update({
+      label: "Updated Promo QR",
+      category: "WEBSITE",
+      targetContent: "https://example.com/updated-offer",
+      fgHex: "#0F172A",
+      sizePx: 512,
+      errorCorrection: "M",
+      active: true,
+      memberUids: [ALICE_UID, BOB_UID],
+      updatedAt: pastDate(500),
+    })
+  );
+  assert.equal((await qrRef.get()).data().targetContent, "https://example.com/updated-offer");
+  await assertFails(viewerDb.collection("businesses").doc(bizId).collection("dynamicQrs").doc(qrId).update({ label: "Nope", updatedAt: pastDate(200) }));
+});
+
+// =====================================================
+// IN-APP RATE & REVIEW SYSTEM TESTS
+// =====================================================
+
+async function seedPlatformAdmin(uid = ADMIN_UID, email = ADMIN_EMAIL, status = "active") {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("platformAdmins").doc(uid).set({
+      uid,
+      email,
+      role: "super_admin",
+      status,
+      isBootstrapOwner: true,
+    });
+  });
+}
+
+function validReviewPayload(userId, overrides = {}) {
+  const ts = pastDate(5000);
+  return {
+    userId,
+    userName: "Alice Rahman",
+    rating: 5,
+    reviewText: "Fantastic barcode and invoice workflow!",
+    businessId: "biz_alice",
+    businessName: "Apex Retail Dhaka",
+    appVersion: "1.0",
+    status: "PENDING",
+    createdAt: ts,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
+test("Rate & Review: unauthenticated users cannot read, list, or write appReviews or appReviewStats", async () => {
+  const anonDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(anonDb.collection("appReviews").doc(ALICE_UID).get());
+  await assertFails(anonDb.collection("appReviews").get());
+  await assertFails(anonDb.collection("appReviews").doc(ALICE_UID).set(validReviewPayload(ALICE_UID)));
+  await assertFails(anonDb.collection("appReviewStats").doc("summary").get());
+  await assertFails(anonDb.collection("appReviewStats").doc("summary").set({ totalReviews: 99 }));
+});
+
+test("Rate & Review: authenticated user can submit 5-star review, rating-only review, edit preserving createdAt, and delete own non-hidden review", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ref = aliceDb.collection("appReviews").doc(ALICE_UID);
+  const createdTs = pastDate(10000);
+
+  // Submit 5-star review
+  await assertSucceeds(ref.set(validReviewPayload(ALICE_UID, { createdAt: createdTs, updatedAt: createdTs })));
+  assert.equal((await ref.get()).data().rating, 5);
+
+  // Edit own review preserving createdAt & status (including switching workspace businessId/businessName)
+  await assertSucceeds(
+    ref.update({
+      rating: 4,
+      reviewText: "Updated feedback after switching workspace.",
+      businessId: "biz_alice_2",
+      businessName: "Apex Branch 2",
+      updatedAt: pastDate(2000),
+    })
+  );
+  const edited = (await ref.get()).data();
+  assert.equal(edited.userId, ALICE_UID);
+  assert.equal(edited.rating, 4);
+  assert.equal(edited.status, "PENDING");
+  assert.equal(edited.businessId, "biz_alice_2");
+
+  // Rating-only update (empty reviewText)
+  await assertSucceeds(ref.update({ reviewText: "", updatedAt: pastDate(1000) }));
+
+  // Delete own non-hidden review and re-submit rating-only review
+  await assertSucceeds(ref.delete());
+  const ts2 = pastDate(500);
+  await assertSucceeds(ref.set(validReviewPayload(ALICE_UID, { rating: 5, reviewText: "", createdAt: ts2, updatedAt: ts2 })));
+});
+
+test("Rate & Review: enforces single deterministic review per user, strict isolation, and schema validation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Cannot create review under a second/arbitrary doc ID
+  await assertFails(aliceDb.collection("appReviews").doc("second_review_doc").set(validReviewPayload(ALICE_UID)));
+  await assertFails(aliceDb.collection("appReviews").doc(BOB_UID).set(validReviewPayload(ALICE_UID)));
+
+  // Reject malformed / unauthorized create payloads
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).set(validReviewPayload(ALICE_UID, { status: "APPROVED" })));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).set(validReviewPayload(ALICE_UID, { status: "HIDDEN" })));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).set(validReviewPayload(ALICE_UID, { rating: 0 })));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).set(validReviewPayload(ALICE_UID, { rating: 6 })));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).set(validReviewPayload(ALICE_UID, { rating: 4.5 })));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).set(validReviewPayload(ALICE_UID, { reviewText: "x".repeat(1001) })));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).set(validReviewPayload(ALICE_UID, { extraField: "hack" })));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).set(validReviewPayload(ALICE_UID, { userId: BOB_UID })));
+
+  // Create valid review as Alice
+  await assertSucceeds(aliceDb.collection("appReviews").doc(ALICE_UID).set(validReviewPayload(ALICE_UID)));
+
+  // Ordinary users cannot list all reviews or read/edit/delete another user's review
+  await assertFails(bobDb.collection("appReviews").get());
+  await assertFails(bobDb.collection("appReviews").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("appReviews").doc(ALICE_UID).update({ rating: 1, updatedAt: pastDate(100) }));
+  await assertFails(bobDb.collection("appReviews").doc(ALICE_UID).delete());
+
+  // Alice cannot change her own status, userId, or createdAt
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).update({ status: "APPROVED", updatedAt: pastDate(100) }));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).update({ status: "HIDDEN", updatedAt: pastDate(100) }));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).update({ userId: BOB_UID, updatedAt: pastDate(100) }));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).update({ createdAt: pastDate(200), updatedAt: pastDate(100) }));
+
+  // Suspended user cannot submit a new review
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(CHARLIE_UID).set({ accountStatus: "SUSPENDED" });
+  });
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  await assertFails(charlieDb.collection("appReviews").doc(CHARLIE_UID).set(validReviewPayload(CHARLIE_UID)));
+});
+
+test("Rate & Review: Super Admin can list/approve/hide/restore/delete, HIDDEN blocks user bypass, and stats are server-write-only", async () => {
+  await seedPlatformAdmin();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const fakeAdminDb = testEnv.authenticatedContext(CHARLIE_UID, { email_verified: true, superAdmin: true }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+    superAdmin: true,
+  }).firestore();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("appReviewStats").doc("summary").set({
+      totalReviews: 1,
+      approvedCount: 0,
+      pendingCount: 1,
+      hiddenCount: 0,
+      averageApprovedRating: 0,
+      star5Count: 0,
+      star4Count: 0,
+      star3Count: 0,
+      star2Count: 0,
+      star1Count: 0,
+    });
+  });
+
+  await assertSucceeds(aliceDb.collection("appReviews").doc(ALICE_UID).set(validReviewPayload(ALICE_UID)));
+
+  // Unauthorized / incomplete-admin cannot list, moderate, or read/write stats
+  await assertFails(bobDb.collection("appReviews").doc(ALICE_UID).update({ status: "APPROVED", updatedAt: pastDate(100) }));
+  await assertFails(fakeAdminDb.collection("appReviews").get());
+  await assertFails(fakeAdminDb.collection("appReviews").doc(ALICE_UID).update({ status: "APPROVED", updatedAt: pastDate(100) }));
+  await assertFails(bobDb.collection("appReviewStats").doc("summary").get());
+  await assertFails(bobDb.collection("appReviewStats").doc("summary").set({ averageApprovedRating: 5 }));
+
+  // Super Admin can list reviews and read stats summary, but CANNOT write stats summary
+  await assertSucceeds(adminDb.collection("appReviews").orderBy("updatedAt", "desc").limit(20).get());
+  await assertSucceeds(adminDb.collection("appReviews").where("status", "==", "PENDING").orderBy("updatedAt", "desc").limit(20).get());
+  await assertSucceeds(adminDb.collection("appReviewStats").doc("summary").get());
+  await assertFails(adminDb.collection("appReviewStats").doc("summary").update({ averageApprovedRating: 5 }));
+
+  // Super Admin approves review (cannot rewrite rating/reviewText via moderation)
+  await assertFails(adminDb.collection("appReviews").doc(ALICE_UID).update({ rating: 1, status: "APPROVED", updatedAt: pastDate(1500) }));
+  await assertSucceeds(adminDb.collection("appReviews").doc(ALICE_UID).update({ status: "APPROVED", updatedAt: pastDate(1500) }));
+  assert.equal((await aliceDb.collection("appReviews").doc(ALICE_UID).get()).data().status, "APPROVED");
+
+  // Super Admin hides review; Alice can NO LONGER edit or delete it (prevents moderation bypass)
+  await assertSucceeds(adminDb.collection("appReviews").doc(ALICE_UID).update({ status: "HIDDEN", updatedAt: pastDate(1000) }));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).update({ rating: 5, reviewText: "Bypass", updatedAt: pastDate(500) }));
+  await assertFails(aliceDb.collection("appReviews").doc(ALICE_UID).delete());
+
+  // Super Admin can restore to PENDING and permanently delete
+  await assertSucceeds(adminDb.collection("appReviews").doc(ALICE_UID).update({ status: "PENDING", updatedAt: pastDate(400) }));
+  await assertSucceeds(adminDb.collection("appReviews").doc(ALICE_UID).delete());
+});

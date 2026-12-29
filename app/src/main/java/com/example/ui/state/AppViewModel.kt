@@ -29,8 +29,13 @@ import com.example.data.model.Supplier
 import com.example.data.model.UsageCounter
 import com.example.data.model.UserNotification
 import com.example.data.model.UserProfile
+import com.example.data.model.AppReview
+import com.example.data.model.AppReviewStats
+import com.example.data.model.REVIEWS_PAGE_SIZE
+import com.example.data.model.ReviewStatus
 import com.example.data.repository.AdminRepository
 import com.example.data.repository.LabelProRepository
+import com.example.data.repository.ReviewRepository
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -63,13 +68,40 @@ enum class AppDestination {
     SETTINGS,
     INVOICE_CUSTOMIZER,
     PUBLIC_PROFILE_SETTINGS,
+    RATE_REVIEW,
     SUPER_ADMIN
+}
+
+fun resolveBusinessRole(
+    business: Business?,
+    members: List<BusinessMember>,
+    currentUserId: String
+): BusinessRole = when {
+    business == null || currentUserId.isBlank() -> BusinessRole.VIEWER
+    business.ownerId == currentUserId -> BusinessRole.OWNER
+    currentUserId !in business.memberUids -> BusinessRole.VIEWER
+    else -> {
+        val mappedRole = business.memberRoles[currentUserId]
+        if (!mappedRole.isNullOrBlank()) {
+            BusinessRole.fromRaw(mappedRole)
+        } else {
+            val matched = members.firstOrNull {
+                it.businessId == business.id &&
+                    it.status.equals("ACTIVE", ignoreCase = true) &&
+                    it.userId.isNotBlank() &&
+                    it.userId == currentUserId
+            }
+            if (matched != null) BusinessRole.fromRaw(matched.role)
+            else BusinessRole.VIEWER
+        }
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AppViewModel(
     private val repo: LabelProRepository,
     private val adminRepo: AdminRepository,
+    private val reviewRepo: ReviewRepository,
     val currentUserId: String,
     val currentUserEmail: String,
     val currentUserDisplayName: String,
@@ -186,25 +218,7 @@ class AppViewModel(
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), false)
 
     val currentRole: StateFlow<BusinessRole> = combine(activeBusiness, members) { biz, memList ->
-        when {
-            biz == null -> BusinessRole.VIEWER
-            biz.ownerId == currentUserId -> BusinessRole.OWNER
-            currentUserId !in biz.memberUids -> BusinessRole.VIEWER
-            else -> {
-                val mappedRole = biz.memberRoles[currentUserId]
-                if (!mappedRole.isNullOrBlank()) {
-                    BusinessRole.fromRaw(mappedRole)
-                } else {
-                    val matched = memList.firstOrNull {
-                        it.status.equals("ACTIVE", ignoreCase = true) &&
-                            it.userId.isNotBlank() &&
-                            it.userId == currentUserId
-                    }
-                    if (matched != null) BusinessRole.fromRaw(matched.role)
-                    else BusinessRole.VIEWER
-                }
-            }
-        }
+        resolveBusinessRole(biz, memList, currentUserId)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), BusinessRole.VIEWER)
 
     val invoices: StateFlow<List<Invoice>> = activeBusiness.flatMapLatest { biz ->
@@ -294,6 +308,43 @@ class AppViewModel(
         tag = "Notifications"
     ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
+    // ---- In-App Rate & Review State ----
+    val myReview: StateFlow<AppReview?> = safeFlow(
+        reviewRepo.observeMyReview(currentUserId),
+        fallback = null,
+        tag = "MyReview"
+    ).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    private val _myReviewBusy = MutableStateFlow(false)
+    val myReviewBusy: StateFlow<Boolean> = _myReviewBusy.asStateFlow()
+
+    private val _myReviewError = MutableStateFlow<String?>(null)
+    val myReviewError: StateFlow<String?> = _myReviewError.asStateFlow()
+
+    // ---- Super Admin Review Moderation State (Paginated) ----
+    private val _adminReviews = MutableStateFlow<List<AppReview>>(emptyList())
+    val adminReviews: StateFlow<List<AppReview>> = _adminReviews.asStateFlow()
+
+    private val _adminReviewStats = MutableStateFlow<AppReviewStats?>(null)
+    val adminReviewStats: StateFlow<AppReviewStats?> = _adminReviewStats.asStateFlow()
+
+    private val _adminReviewsFilter = MutableStateFlow("ALL")
+    val adminReviewsFilter: StateFlow<String> = _adminReviewsFilter.asStateFlow()
+
+    private val _adminReviewsLoading = MutableStateFlow(false)
+    val adminReviewsLoading: StateFlow<Boolean> = _adminReviewsLoading.asStateFlow()
+
+    private val _adminReviewsHasMore = MutableStateFlow(false)
+    val adminReviewsHasMore: StateFlow<Boolean> = _adminReviewsHasMore.asStateFlow()
+
+    private val _adminReviewsError = MutableStateFlow<String?>(null)
+    val adminReviewsError: StateFlow<String?> = _adminReviewsError.asStateFlow()
+
+    private val _adminReviewActionBusy = MutableStateFlow(false)
+    val adminReviewActionBusy: StateFlow<Boolean> = _adminReviewActionBusy.asStateFlow()
+
+    private var adminReviewsCursor: Any? = null
+
     private val _initialized = MutableStateFlow(false)
     val initialized: StateFlow<Boolean> = _initialized.asStateFlow()
 
@@ -324,6 +375,11 @@ class AppViewModel(
             } else {
                 _adminLiveAdmins.value = emptyList()
                 _adminLiveLogs.value = emptyList()
+                _adminReviews.value = emptyList()
+                _adminReviewStats.value = null
+                _adminReviewsHasMore.value = false
+                _adminReviewsError.value = null
+                adminReviewsCursor = null
                 if (_selectedDestination.value == AppDestination.SUPER_ADMIN) {
                     _selectedDestination.value = AppDestination.DASHBOARD
                 }
@@ -435,13 +491,19 @@ class AppViewModel(
             repo.updateBusinessSettings(business)
                 .onSuccess {
                     _language.value = business.language
+                    var syncWarning: String? = null
                     if (business.publicProfileEnabled || business.publicBusinessId.length >= 16) {
                         repo.publicPages.savePublicBusinessSettings(business, regeneratePublicId = false)
+                            .onFailure { syncWarning = it.userFriendlyMessage("Public profile sync failed.") }
                     }
-                    if (products.value.any { it.publicProductEnabled || it.publicProductId.length >= 16 }) {
+                    if (syncWarning == null && products.value.any { it.publicProductEnabled || it.publicProductId.length >= 16 }) {
                         repo.publicPages.bulkSyncPublicProducts(business, products.value)
+                            .onFailure { syncWarning = it.userFriendlyMessage("Public product sync failed.") }
                     }
-                    emitMessage("Business settings saved.")
+                    emitMessage(
+                        if (syncWarning == null) "Business settings saved."
+                        else "Business settings saved, but public page sync failed: $syncWarning"
+                    )
                 }
                 .onFailure { emitMessage(it.userFriendlyMessage("Failed to save settings.")) }
             _busy.value = false
@@ -1054,6 +1116,11 @@ class AppViewModel(
         syncProductsAfter: Boolean = true,
         onSaved: (String) -> Unit = {}
     ) {
+        val active = activeBusiness.value ?: return
+        if (updatedBusiness.id != active.id) {
+            emitMessage("Workspace changed. Please try saving again.")
+            return
+        }
         if (!requireRolePermission(
                 BillingEngine.RolePermissions.canEditBusinessProfile(currentRole.value),
                 "Only the workspace Owner can manage Public Profile & QR Pages."
@@ -1064,12 +1131,17 @@ class AppViewModel(
             repo.publicPages.savePublicBusinessSettings(updatedBusiness, regeneratePublicId)
                 .onSuccess { newPubId ->
                     val syncedBiz = updatedBusiness.copy(publicBusinessId = newPubId)
+                    var productSyncError: String? = null
                     if (syncProductsAfter) {
                         repo.publicPages.bulkSyncPublicProducts(syncedBiz, products.value)
+                            .onFailure { productSyncError = it.userFriendlyMessage("Failed to sync public products.") }
                     }
                     emitMessage(
-                        if (regeneratePublicId) "Public QR ID regenerated. Update printed QR codes."
-                        else "Public profile & QR page settings saved."
+                        when {
+                            productSyncError != null -> "Public profile saved, but product sync failed: $productSyncError"
+                            regeneratePublicId -> "Public QR ID regenerated. Update printed QR codes."
+                            else -> "Public profile & QR page settings saved."
+                        }
                     )
                     onSaved(newPubId)
                 }
@@ -1110,6 +1182,204 @@ class AppViewModel(
                 .onSuccess { count -> emitMessage("Synced $count public product page(s).") }
                 .onFailure { emitMessage(it.userFriendlyMessage("Failed to sync public products.")) }
             _busy.value = false
+        }
+    }
+
+    // ---- In-App Rate & Review Actions ----
+    fun clearMyReviewError() {
+        _myReviewError.value = null
+    }
+
+    fun submitOrUpdateReview(
+        rating: Int,
+        reviewText: String,
+        appVersion: String,
+        onComplete: (Boolean) -> Unit = {}
+    ) {
+        if (_myReviewBusy.value) return
+        if (isAccountSuspended.value) {
+            val msg = "Your account is suspended. Contact support to restore access."
+            _myReviewError.value = msg
+            emitMessage(msg)
+            onComplete(false)
+            return
+        }
+        val current = myReview.value
+        if (current != null && current.isHidden) {
+            val msg = "This review has been hidden by an administrator and cannot be modified."
+            _myReviewError.value = msg
+            emitMessage(msg)
+            onComplete(false)
+            return
+        }
+        val activeBiz = activeBusiness.value
+        viewModelScope.launch {
+            _myReviewBusy.value = true
+            _myReviewError.value = null
+            val result = reviewRepo.submitOrUpdateMyReview(
+                rating = rating,
+                reviewText = reviewText,
+                businessId = activeBiz?.id.orEmpty(),
+                businessName = activeBiz?.name.orEmpty(),
+                appVersion = appVersion,
+                existing = current
+            )
+            result
+                .onSuccess {
+                    emitMessage(
+                        if (current == null) "Thank you! Your review has been submitted."
+                        else "Your review has been updated."
+                    )
+                    if (_isPlatformAdmin.value) refreshAdminReviews(reset = true)
+                    onComplete(true)
+                }
+                .onFailure { err ->
+                    val msg = err.userFriendlyMessage(
+                        fallback = "Could not save your review. Please try again.",
+                        permissionDeniedMessage = "You do not have permission to modify this review."
+                    )
+                    _myReviewError.value = msg
+                    emitMessage(msg)
+                    onComplete(false)
+                }
+            _myReviewBusy.value = false
+        }
+    }
+
+    fun deleteMyReview(onComplete: (Boolean) -> Unit = {}) {
+        if (_myReviewBusy.value) return
+        val current = myReview.value ?: return
+        if (current.isHidden) {
+            val msg = "This review has been hidden by an administrator and cannot be deleted."
+            _myReviewError.value = msg
+            emitMessage(msg)
+            onComplete(false)
+            return
+        }
+        viewModelScope.launch {
+            _myReviewBusy.value = true
+            _myReviewError.value = null
+            reviewRepo.deleteMyReview()
+                .onSuccess {
+                    emitMessage("Your review has been deleted.")
+                    if (_isPlatformAdmin.value) refreshAdminReviews(reset = true)
+                    onComplete(true)
+                }
+                .onFailure { err ->
+                    val msg = err.userFriendlyMessage(
+                        fallback = "Could not delete your review. Please try again.",
+                        permissionDeniedMessage = "You do not have permission to delete this review."
+                    )
+                    _myReviewError.value = msg
+                    emitMessage(msg)
+                    onComplete(false)
+                }
+            _myReviewBusy.value = false
+        }
+    }
+
+    // ---- Super Admin Review Moderation (Paginated) ----
+    fun setAdminReviewsFilter(filter: String) {
+        val normalized = filter.trim().uppercase()
+        if (_adminReviewsFilter.value == normalized && _adminReviews.value.isNotEmpty()) return
+        _adminReviewsFilter.value = normalized
+        refreshAdminReviews(reset = true)
+    }
+
+    fun refreshAdminReviews(reset: Boolean = true) {
+        if (!_isPlatformAdmin.value) return
+        if (_adminReviewsLoading.value) return
+        if (!reset && !_adminReviewsHasMore.value) return
+
+        viewModelScope.launch {
+            _adminReviewsLoading.value = true
+            _adminReviewsError.value = null
+            if (reset) {
+                adminReviewsCursor = null
+                launch {
+                    reviewRepo.fetchAdminReviewStats()
+                        .onSuccess { stats -> _adminReviewStats.value = stats }
+                        .onFailure { err ->
+                            Log.w("AppViewModel/ReviewStats", "Stats error: ${err.message}")
+                        }
+                }
+            }
+            val filter = _adminReviewsFilter.value
+            reviewRepo.loadReviewsPage(
+                statusFilter = filter,
+                pageSize = REVIEWS_PAGE_SIZE,
+                cursor = if (reset) null else adminReviewsCursor
+            ).onSuccess { page ->
+                adminReviewsCursor = page.cursor
+                _adminReviewsHasMore.value = page.hasMore
+                _adminReviews.value = if (reset) page.items else {
+                    val existingIds = _adminReviews.value.map { it.userId }.toSet()
+                    _adminReviews.value + page.items.filterNot { it.userId in existingIds }
+                }
+            }.onFailure { err ->
+                val rawMsg = err.message.orEmpty()
+                val msg = if (rawMsg.contains("index", ignoreCase = true) ||
+                    rawMsg.contains("FAILED_PRECONDITION", ignoreCase = true)
+                ) {
+                    "Firestore index required for status-filtered pagination on appReviews (status ASC, updatedAt DESC). Deploy firestore.indexes.json or switch filter to ALL."
+                } else {
+                    err.userFriendlyMessage(
+                        fallback = "Failed to load user reviews.",
+                        permissionDeniedMessage = "Super Admin authorization is required to view user reviews."
+                    )
+                }
+                _adminReviewsError.value = msg
+                emitMessage(msg)
+            }
+            _adminReviewsLoading.value = false
+        }
+    }
+
+    fun adminModerateReview(targetUserId: String, newStatus: ReviewStatus) {
+        if (!_isPlatformAdmin.value || _adminReviewActionBusy.value) return
+        viewModelScope.launch {
+            _adminReviewActionBusy.value = true
+            reviewRepo.moderateReview(targetUserId, newStatus)
+                .onSuccess {
+                    emitMessage("Review marked as ${newStatus.displayLabel}.")
+                    _adminReviews.value = _adminReviews.value.map { r ->
+                        if (r.userId == targetUserId) r.copy(status = newStatus.raw) else r
+                    }
+                    reviewRepo.fetchAdminReviewStats()
+                        .onSuccess { _adminReviewStats.value = it }
+                }
+                .onFailure { err ->
+                    emitMessage(
+                        err.userFriendlyMessage(
+                            fallback = "Failed to update review status.",
+                            permissionDeniedMessage = "Super Admin authorization is required to moderate reviews."
+                        )
+                    )
+                }
+            _adminReviewActionBusy.value = false
+        }
+    }
+
+    fun adminDeleteReview(targetUserId: String) {
+        if (!_isPlatformAdmin.value || _adminReviewActionBusy.value) return
+        viewModelScope.launch {
+            _adminReviewActionBusy.value = true
+            reviewRepo.adminDeleteReview(targetUserId)
+                .onSuccess {
+                    emitMessage("Review deleted.")
+                    _adminReviews.value = _adminReviews.value.filterNot { it.userId == targetUserId }
+                    reviewRepo.fetchAdminReviewStats()
+                        .onSuccess { _adminReviewStats.value = it }
+                }
+                .onFailure { err ->
+                    emitMessage(
+                        err.userFriendlyMessage(
+                            fallback = "Failed to delete review.",
+                            permissionDeniedMessage = "Super Admin authorization is required to delete reviews."
+                        )
+                    )
+                }
+            _adminReviewActionBusy.value = false
         }
     }
 }

@@ -809,7 +809,7 @@ class BusinessOperationsRepository(
                 "targetContent" to safeTarget.take(1000),
                 "fgHex" to record.fgHex.take(16),
                 "sizePx" to record.sizePx.coerceIn(128L, 2048L),
-                "errorCorrection" to record.errorCorrection.take(1).ifBlank { "M" },
+                "errorCorrection" to record.errorCorrection.trim().uppercase().take(1).ifBlank { "M" },
                 "active" to record.active,
                 "memberUids" to business.memberUids.ifEmpty { listOf(business.ownerId) },
                 "updatedAt" to FieldValue.serverTimestamp()

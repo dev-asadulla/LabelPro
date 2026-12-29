@@ -18,6 +18,8 @@ export const COLLECTIONS = {
   auditLogs: "auditLogs",
   users: "users",
   notifications: "notifications",
+  appReviews: "appReviews",
+  appReviewStats: "appReviewStats",
 } as const;
 
 export const BOOTSTRAP_LOCK_DOC_ID = "superAdminBootstrap";

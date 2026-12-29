@@ -1,7 +1,9 @@
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
+import { onDocumentWritten } from "firebase-functions/v2/firestore";
 import { COLLECTIONS, FUNCTIONS_REGION, getAdminAuth, getAdminDb } from "./config";
 import { requireSuperAdmin, writeAdminAuditLog, writeUserNotification } from "./middleware/auth";
+import { applyReviewStatsTransition } from "./reviewStats";
 import {
   STATUS_ACTIVE,
   STATUS_REVOKED,
@@ -426,3 +428,39 @@ export const cancelSuperAdminInvite = onCall({ region: FUNCTIONS_REGION }, async
 
   return { inviteId, status: "REVOKED" };
 });
+
+/**
+ * Maintains `appReviewStats/summary` atomically whenever a review is created,
+ * edited, moderated (APPROVED / HIDDEN / PENDING), or deleted.
+ * Ordinary clients and Super Admin clients cannot write `appReviewStats/summary`.
+ *
+ * NOTE: Requires Firebase Blaze plan to deploy Cloud Functions.
+ * On Spark Free, the Android Super Admin dashboard automatically falls back
+ * to server-side Firestore count()/average() aggregation queries.
+ */
+export const syncAppReviewStats = onDocumentWritten(
+  {
+    document: `${COLLECTIONS.appReviews}/{userId}`,
+    region: FUNCTIONS_REGION,
+  },
+  async (event) => {
+    const db = getAdminDb();
+    const statsRef = db.collection(COLLECTIONS.appReviewStats).doc("summary");
+    const beforeDoc = event.data?.before.exists ? event.data.before.data() : null;
+    const afterDoc = event.data?.after.exists ? event.data.after.data() : null;
+
+    await db.runTransaction(async (tx) => {
+      const snap = await tx.get(statsRef);
+      const current = snap.exists ? snap.data() : null;
+      const next = applyReviewStatsTransition(
+        current as Parameters<typeof applyReviewStatsTransition>[0],
+        beforeDoc,
+        afterDoc
+      );
+      tx.set(statsRef, {
+        ...next,
+        updatedAt: FieldValue.serverTimestamp(),
+      });
+    });
+  }
+);

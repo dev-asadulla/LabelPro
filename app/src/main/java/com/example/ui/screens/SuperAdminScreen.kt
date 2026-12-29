@@ -32,6 +32,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -39,14 +40,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.CurrencyFormatter
 import com.example.data.model.AdminAuthStatus
+import com.example.data.model.AppReview
+import com.example.data.model.AppReviewStats
 import com.example.data.model.AuditLog
 import com.example.data.model.Business
 import com.example.data.model.PlanTier
 import com.example.data.model.PlatformAdminRecord
+import com.example.data.model.ReviewStatus
 import com.example.data.model.Subscription
 import com.example.data.model.SubscriptionPlan
 import com.example.data.model.UserProfile
@@ -68,6 +73,13 @@ fun SuperAdminScreen(
     plans: List<SubscriptionPlan>,
     auditLogs: List<AuditLog>,
     adminSecurityLogs: List<AuditLog>,
+    adminReviews: List<AppReview> = emptyList(),
+    adminReviewStats: AppReviewStats? = null,
+    adminReviewsFilter: String = "ALL",
+    adminReviewsLoading: Boolean = false,
+    adminReviewsHasMore: Boolean = false,
+    adminReviewsError: String? = null,
+    adminReviewActionBusy: Boolean = false,
     onSetBusinessStatus: (String, String) -> Unit,
     onAssignPlan: (Business, String, String, String, String) -> Unit,
     onSavePlan: (SubscriptionPlan) -> Unit,
@@ -75,7 +87,12 @@ fun SuperAdminScreen(
     onRefreshClaims: () -> Unit,
     onRefreshOverview: () -> Unit,
     onGrantAdmin: (String, String, String) -> Unit,
-    onRevokeAdmin: (String, String) -> Unit
+    onRevokeAdmin: (String, String) -> Unit,
+    onFilterReviews: (String) -> Unit = {},
+    onRefreshReviews: () -> Unit = {},
+    onLoadMoreReviews: () -> Unit = {},
+    onModerateReview: (String, ReviewStatus) -> Unit = { _, _ -> },
+    onDeleteReview: (String) -> Unit = {}
 ) {
     var tab by remember { mutableIntStateOf(0) }
     var searchBiz by remember { mutableStateOf("") }
@@ -84,6 +101,13 @@ fun SuperAdminScreen(
     var editingPlan by remember { mutableStateOf<SubscriptionPlan?>(null) }
     var grantTarget by remember { mutableStateOf<UserProfile?>(null) }
     var revokeTarget by remember { mutableStateOf<PlatformAdminRecord?>(null) }
+    var pendingReviewAction by remember { mutableStateOf<PendingReviewAction?>(null) }
+
+    LaunchedEffect(tab) {
+        if (tab == 5 && adminReviews.isEmpty() && !adminReviewsLoading && adminReviewsError == null) {
+            onRefreshReviews()
+        }
+    }
 
     val planPriceMap = remember(plans) { plans.associateBy { it.planCode } }
     val activeSubs = allSubscriptions.filter { it.status == "ACTIVE" }
@@ -108,6 +132,12 @@ fun SuperAdminScreen(
                 Tab(selected = tab == 2, onClick = { tab = 2 }, text = { Text("Plans") })
                 Tab(selected = tab == 3, onClick = { tab = 3 }, text = { Text("Users") })
                 Tab(selected = tab == 4, onClick = { tab = 4 }, text = { Text("Super Admin Management") })
+                Tab(
+                    selected = tab == 5,
+                    onClick = { tab = 5 },
+                    text = { Text("User Reviews & Ratings") },
+                    modifier = Modifier.testTag("admin_tab_reviews")
+                )
             }
         }
 
@@ -294,7 +324,7 @@ fun SuperAdminScreen(
                 }
             }
 
-            else -> {
+            4 -> {
                 superAdminManagementSection(
                     currentUserUid = currentUserUid,
                     authStatus = authStatus,
@@ -307,7 +337,39 @@ fun SuperAdminScreen(
                     onRequestRevoke = { admin -> revokeTarget = admin }
                 )
             }
+
+            else -> {
+                superAdminReviewsTabContent(
+                    reviews = adminReviews,
+                    stats = adminReviewStats,
+                    statusFilter = adminReviewsFilter,
+                    isLoading = adminReviewsLoading,
+                    hasMore = adminReviewsHasMore,
+                    errorMessage = adminReviewsError,
+                    actionBusy = adminReviewActionBusy,
+                    onFilterChange = onFilterReviews,
+                    onRefresh = onRefreshReviews,
+                    onLoadMore = onLoadMoreReviews,
+                    onRequestAction = { action -> pendingReviewAction = action }
+                )
+            }
         }
+    }
+
+    pendingReviewAction?.let { pending ->
+        ReviewModerationConfirmDialog(
+            pending = pending,
+            onConfirm = {
+                pendingReviewAction = null
+                when (pending.type) {
+                    ReviewActionType.APPROVE -> onModerateReview(pending.review.userId, ReviewStatus.APPROVED)
+                    ReviewActionType.HIDE -> onModerateReview(pending.review.userId, ReviewStatus.HIDDEN)
+                    ReviewActionType.RESTORE -> onModerateReview(pending.review.userId, ReviewStatus.PENDING)
+                    ReviewActionType.DELETE -> onDeleteReview(pending.review.userId)
+                }
+            },
+            onDismiss = { pendingReviewAction = null }
+        )
     }
 
     grantTarget?.let { target ->

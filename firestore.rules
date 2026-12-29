@@ -127,26 +127,19 @@ service cloud.firestore {
              );
     }
 
-    function isOptionalBool(data, key) {
-      return !(key in data) || data[key] is bool;
+    function optHexOk(v) {
+      return v == '' ||
+             (v is string && v.matches('^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$'));
     }
 
-    function isSafeOptionalHttpUrl(data, key, maxLen) {
-      return !(key in data) ||
-             (
-               data[key] is string &&
-               data[key].size() <= maxLen &&
-               (data[key] == '' || data[key].matches('(?i)^https?://.*'))
-             );
+    function optStrOk(v, maxLen) {
+      return v is string && v.size() <= maxLen;
     }
 
-    function isOptionalHex(data, key) {
-      return !(key in data) ||
-             (
-               data[key] is string &&
-               data[key].size() <= 16 &&
-               (data[key] == '' || data[key].matches('^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$'))
-             );
+    function optHttpUrlOk(v, maxLen) {
+      return v is string &&
+             v.size() <= maxLen &&
+             (v == '' || v.matches('(?i)^https?://.*'));
     }
 
     function getBizData(bizId) {
@@ -204,29 +197,31 @@ service cloud.firestore {
                'showProductPriceDefault', 'showProductAvailabilityDefault',
                'showProductBatchDefault', 'showProductMfgDefault', 'showProductExpiryDefault'
              ]) &&
-             isOptionalString(cfg, 'whatsappDefaultMessage', 300) &&
-             isOptionalHex(cfg, 'primaryHex') &&
-             isOptionalHex(cfg, 'secondaryHex') &&
-             isOptionalHex(cfg, 'accentHex') &&
-             isOptionalBool(cfg, 'showLogo') &&
-             isOptionalBool(cfg, 'showTagline') &&
-             isOptionalBool(cfg, 'showDescription') &&
-             isOptionalBool(cfg, 'showAddress') &&
-             isOptionalBool(cfg, 'showPhone') &&
-             isOptionalBool(cfg, 'showWhatsapp') &&
-             isOptionalBool(cfg, 'showEmail') &&
-             isOptionalBool(cfg, 'showWebsite') &&
-             isOptionalBool(cfg, 'showFacebook') &&
-             isOptionalBool(cfg, 'showInstagram') &&
-             isOptionalBool(cfg, 'showYoutube') &&
-             isOptionalBool(cfg, 'showTiktok') &&
-             isOptionalBool(cfg, 'showMessenger') &&
-             isOptionalBool(cfg, 'showMaps') &&
-             isOptionalBool(cfg, 'showProductPriceDefault') &&
-             isOptionalBool(cfg, 'showProductAvailabilityDefault') &&
-             isOptionalBool(cfg, 'showProductBatchDefault') &&
-             isOptionalBool(cfg, 'showProductMfgDefault') &&
-             isOptionalBool(cfg, 'showProductExpiryDefault');
+             optStrOk(cfg.get('whatsappDefaultMessage', ''), 300) &&
+             optHexOk(cfg.get('primaryHex', '')) &&
+             optHexOk(cfg.get('secondaryHex', '')) &&
+             optHexOk(cfg.get('accentHex', '')) &&
+             [
+               cfg.get('showLogo', false),
+               cfg.get('showTagline', false),
+               cfg.get('showDescription', false),
+               cfg.get('showAddress', false),
+               cfg.get('showPhone', false),
+               cfg.get('showWhatsapp', false),
+               cfg.get('showEmail', false),
+               cfg.get('showWebsite', false),
+               cfg.get('showFacebook', false),
+               cfg.get('showInstagram', false),
+               cfg.get('showYoutube', false),
+               cfg.get('showTiktok', false),
+               cfg.get('showMessenger', false),
+               cfg.get('showMaps', false),
+               cfg.get('showProductPriceDefault', false),
+               cfg.get('showProductAvailabilityDefault', false),
+               cfg.get('showProductBatchDefault', false),
+               cfg.get('showProductMfgDefault', false),
+               cfg.get('showProductExpiryDefault', false)
+             ].toSet().hasOnly([true, false]);
     }
 
     function canUpdateProduct(bizId) {
@@ -335,68 +330,108 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidBizContact(data) {
+      let p = data.get('phone', '');
+      let a = data.get('address', '');
+      let co = data.get('country', '');
+      let ci = data.get('city', '');
+      let ca = data.get('category', '');
+      let ws = data.get('website', '');
+      let wa = data.get('whatsapp', '');
+      let fb = data.get('facebookUrl', '');
+      let ig = data.get('instagramUrl', '');
+      let yt = data.get('youtubeUrl', '');
+      return p is string && p.size() <= 40 &&
+             a is string && a.size() <= 300 &&
+             co is string && co.size() <= 80 &&
+             ci is string && ci.size() <= 80 &&
+             ca is string && ca.size() <= 80 &&
+             ws is string && ws.size() <= 240 &&
+             wa is string && wa.size() <= 40 &&
+             fb is string && fb.size() <= 240 &&
+             ig is string && ig.size() <= 240 &&
+             yt is string && yt.size() <= 240;
+    }
+
+    function isValidBizBranding(data) {
+      let tt = data.get('tiktokUrl', '');
+      let mp = data.get('mapsUrl', '');
+      let tg = data.get('tagline', '');
+      let ms = data.get('messengerUrl', '');
+      let ds = data.get('description', '');
+      let tx = data.get('taxId', '');
+      let lg = data.get('logoDataUrl', '');
+      let dt = data.get('defaultTemplate', '');
+      let pb = data.get('publicBusinessId', '');
+      let pd = data.get('publicBaseDomain', '');
+      return tt is string && tt.size() <= 240 &&
+             mp is string && mp.size() <= 400 &&
+             tg is string && tg.size() <= 160 &&
+             ms is string && ms.size() <= 400 &&
+             ds is string && ds.size() <= 600 &&
+             tx is string && tx.size() <= 80 &&
+             lg is string && lg.size() <= 180000 &&
+             dt is string && dt.size() <= 60 &&
+             pb is string && pb.size() <= 64 &&
+             pd is string && pd.size() <= 240 && (pd == '' || pd.matches('(?i)^https?://.*'));
+    }
+
     function isValidBusiness(data) {
-      return data.ownerId is string &&
-             data.ownerId.size() >= 1 &&
-             data.ownerId.size() <= 128 &&
-             data.name is string &&
-             data.name.size() >= 2 &&
-             data.name.size() <= 120 &&
-             data.ownerName is string &&
-             data.ownerName.size() >= 1 &&
-             data.ownerName.size() <= 120 &&
-             data.email is string &&
-             data.email.size() <= 180 &&
-             isOptionalString(data, 'phone', 40) &&
-             isOptionalString(data, 'address', 300) &&
-             isOptionalString(data, 'country', 80) &&
-             isOptionalString(data, 'city', 80) &&
-             isOptionalString(data, 'category', 80) &&
-             isOptionalString(data, 'website', 240) &&
-             isOptionalString(data, 'whatsapp', 40) &&
-             isOptionalString(data, 'facebookUrl', 240) &&
-             isOptionalString(data, 'instagramUrl', 240) &&
-             isOptionalString(data, 'youtubeUrl', 240) &&
-             isOptionalString(data, 'tiktokUrl', 240) &&
-             isOptionalString(data, 'mapsUrl', 400) &&
-             isOptionalString(data, 'tagline', 160) &&
-             isOptionalString(data, 'messengerUrl', 400) &&
-             isOptionalString(data, 'description', 600) &&
-             isOptionalString(data, 'taxId', 80) &&
-             isOptionalString(data, 'logoDataUrl', 180000) &&
+      let w = data.get('defaultLabelWidthMm', 50);
+      let h = data.get('defaultLabelHeightMm', 30);
+      return data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 120 &&
+             data.ownerName is string && data.ownerName.size() >= 1 && data.ownerName.size() <= 120 &&
+             data.email is string && data.email.size() <= 180 &&
+             isValidBizContact(data) &&
+             isValidBizBranding(data) &&
              data.currency in ['BDT', 'USD', 'EUR', 'GBP', 'INR'] &&
              data.language in ['en', 'bn'] &&
-             (!('defaultLabelWidthMm' in data) ||
-               (data.defaultLabelWidthMm is int &&
-                data.defaultLabelWidthMm >= 15 &&
-                data.defaultLabelWidthMm <= 210)) &&
-             (!('defaultLabelHeightMm' in data) ||
-               (data.defaultLabelHeightMm is int &&
-                data.defaultLabelHeightMm >= 10 &&
-                data.defaultLabelHeightMm <= 297)) &&
-             isOptionalString(data, 'defaultTemplate', 60) &&
-             (!('showBusinessInfoOnLabels' in data) || data.showBusinessInfoOnLabels is bool) &&
-             (!('privateOwnerWorkspace' in data) || data.privateOwnerWorkspace is bool) &&
-             isOptionalBool(data, 'publicProfileEnabled') &&
-             isOptionalString(data, 'publicBusinessId', 64) &&
-             isSafeOptionalHttpUrl(data, 'publicBaseDomain', 240) &&
-             isOptionalBool(data, 'publicProductsEnabled') &&
+             w is int && w >= 15 && w <= 210 &&
+             h is int && h >= 10 && h <= 297 &&
+             [
+               data.get('showBusinessInfoOnLabels', false),
+               data.get('privateOwnerWorkspace', false),
+               data.get('publicProfileEnabled', false),
+               data.get('publicProductsEnabled', false)
+             ].toSet().hasOnly([true, false]) &&
              (!('publicPageConfig' in data) || isValidPublicPageConfig(data.publicPageConfig)) &&
              data.status in ['ACTIVE', 'SUSPENDED'] &&
              data.planId in ['FREE', 'PRO', 'BUSINESS', 'ENTERPRISE'] &&
              isMemberListValid(data.memberUids) &&
              data.ownerId in data.memberUids &&
              (!('memberRoles' in data) || (data.memberRoles is map && data.memberRoles.size() <= 50)) &&
-             (
-               !('auditLogViewerUids' in data) ||
-               (
-                 data.auditLogViewerUids is list &&
-                 data.auditLogViewerUids.size() <= 50 &&
-                 data.auditLogViewerUids.hasOnly(data.memberUids)
-               )
-             ) &&
+             (!('auditLogViewerUids' in data) ||
+               (data.auditLogViewerUids is list &&
+                data.auditLogViewerUids.size() <= 50 &&
+                data.auditLogViewerUids.hasOnly(data.memberUids))) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function canUpdateBusiness(d, e) {
+      return d.ownerId == e.ownerId &&
+             d.createdAt == e.createdAt &&
+             (
+               (
+                 isActiveAccount() &&
+                 e.status == 'ACTIVE' &&
+                 e.ownerId == request.auth.uid &&
+                 d.status == e.status &&
+                 d.planId == e.planId &&
+                 d.diff(e).affectedKeys().hasOnly([
+                   'name', 'ownerName', 'email', 'phone', 'address', 'country', 'city',
+                   'category', 'website', 'whatsapp', 'facebookUrl', 'instagramUrl',
+                   'youtubeUrl', 'tiktokUrl', 'mapsUrl', 'tagline', 'messengerUrl',
+                   'description', 'taxId', 'logoDataUrl', 'currency', 'language',
+                   'defaultLabelWidthMm', 'defaultLabelHeightMm', 'defaultTemplate',
+                   'showBusinessInfoOnLabels', 'publicProfileEnabled', 'publicBusinessId',
+                   'publicBaseDomain', 'publicProductsEnabled', 'publicPageConfig',
+                   'memberUids', 'memberRoles', 'auditLogViewerUids', 'updatedAt'
+                 ])
+               ) ||
+               isPlatformAdmin()
+             );
     }
 
     function isValidMember(data, bizId) {
@@ -427,17 +462,17 @@ service cloud.firestore {
              data.sku is string &&
              data.sku.size() >= 1 &&
              data.sku.size() <= 64 &&
-             isOptionalString(data, 'productCode', 64) &&
-             isOptionalString(data, 'category', 80) &&
-             isOptionalString(data, 'brand', 80) &&
-             isOptionalString(data, 'description', 600) &&
-             isOptionalString(data, 'imageDataUrl', 180000) &&
+             optStrOk(data.get('productCode', ''), 64) &&
+             optStrOk(data.get('category', ''), 80) &&
+             optStrOk(data.get('brand', ''), 80) &&
+             optStrOk(data.get('description', ''), 600) &&
+             optStrOk(data.get('imageDataUrl', ''), 180000) &&
              data.barcode is string &&
              data.barcode.size() >= 1 &&
              data.barcode.size() <= 64 &&
              data.barcodeFormat in ['CODE_128', 'EAN_13', 'EAN_8', 'UPC_A', 'CODE_39'] &&
-             (!('isAutoBarcode' in data) || data.isAutoBarcode is bool) &&
-             isOptionalString(data, 'qrPayload', 500) &&
+             data.get('isAutoBarcode', false) is bool &&
+             optStrOk(data.get('qrPayload', ''), 500) &&
              data.purchasePrice is number &&
              data.purchasePrice >= 0 &&
              data.purchasePrice <= 100000000 &&
@@ -456,18 +491,18 @@ service cloud.firestore {
              data.unit is string &&
              data.unit.size() >= 1 &&
              data.unit.size() <= 32 &&
-             isOptionalString(data, 'batchNumber', 64) &&
-             isOptionalString(data, 'mfgDate', 32) &&
-             isOptionalString(data, 'expiryDate', 32) &&
+             optStrOk(data.get('batchNumber', ''), 64) &&
+             optStrOk(data.get('mfgDate', ''), 32) &&
+             optStrOk(data.get('expiryDate', ''), 32) &&
              (!('variants' in data) ||
                (data.variants is list && data.variants.size() <= 40)) &&
-             isOptionalBool(data, 'publicProductEnabled') &&
-             isOptionalString(data, 'publicProductId', 64) &&
-             isOptionalBool(data, 'publishPrice') &&
-             isOptionalBool(data, 'publishAvailability') &&
-             isOptionalBool(data, 'publishBatch') &&
-             isOptionalBool(data, 'publishMfgDate') &&
-             isOptionalBool(data, 'publishExpiryDate') &&
+             data.get('publicProductEnabled', false) is bool &&
+             optStrOk(data.get('publicProductId', ''), 64) &&
+             data.get('publishPrice', false) is bool &&
+             data.get('publishAvailability', false) is bool &&
+             data.get('publishBatch', false) is bool &&
+             data.get('publishMfgDate', false) is bool &&
+             data.get('publishExpiryDate', false) is bool &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -838,14 +873,7 @@ service cloud.firestore {
              isValidTimestamp(data.createdAt);
     }
 
-    function optHexOk(v) {
-      return v == '' ||
-             (v is string && v.matches('^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$'));
-    }
-
-    function optStrOk(v, maxLen) {
-      return v is string && v.size() <= maxLen;
-    }
+    // optHexOk, optStrOk, and optHttpUrlOk are defined above section 3.
 
     function isValidInvoiceTemplate(data, bizId) {
       return data.businessId == bizId &&
@@ -906,26 +934,26 @@ service cloud.firestore {
                'showWhatsapp', 'showEmail', 'showWebsite', 'showFacebook', 'showInstagram',
                'showYoutube', 'showTiktok', 'showMessenger', 'showMaps', 'updatedAt'
              ]) &&
-             isOptionalString(data, 'tagline', 160) &&
-             isOptionalString(data, 'description', 600) &&
-             isOptionalString(data, 'logoDataUrl', 180000) &&
-             isOptionalString(data, 'address', 300) &&
-             isOptionalString(data, 'city', 80) &&
-             isOptionalString(data, 'country', 80) &&
-             isOptionalString(data, 'phone', 40) &&
-             isOptionalString(data, 'whatsapp', 40) &&
-             isOptionalString(data, 'whatsappDefaultMessage', 300) &&
-             isOptionalString(data, 'email', 180) &&
-             isSafeOptionalHttpUrl(data, 'website', 400) &&
-             isSafeOptionalHttpUrl(data, 'facebookUrl', 400) &&
-             isSafeOptionalHttpUrl(data, 'instagramUrl', 400) &&
-             isSafeOptionalHttpUrl(data, 'youtubeUrl', 400) &&
-             isSafeOptionalHttpUrl(data, 'tiktokUrl', 400) &&
-             isSafeOptionalHttpUrl(data, 'messengerUrl', 400) &&
-             isSafeOptionalHttpUrl(data, 'mapsUrl', 400) &&
-             isOptionalHex(data, 'primaryHex') &&
-             isOptionalHex(data, 'secondaryHex') &&
-             isOptionalHex(data, 'accentHex') &&
+             optStrOk(data.get('tagline', ''), 160) &&
+             optStrOk(data.get('description', ''), 600) &&
+             optStrOk(data.get('logoDataUrl', ''), 180000) &&
+             optStrOk(data.get('address', ''), 300) &&
+             optStrOk(data.get('city', ''), 80) &&
+             optStrOk(data.get('country', ''), 80) &&
+             optStrOk(data.get('phone', ''), 40) &&
+             optStrOk(data.get('whatsapp', ''), 40) &&
+             optStrOk(data.get('whatsappDefaultMessage', ''), 300) &&
+             optStrOk(data.get('email', ''), 180) &&
+             optHttpUrlOk(data.get('website', ''), 400) &&
+             optHttpUrlOk(data.get('facebookUrl', ''), 400) &&
+             optHttpUrlOk(data.get('instagramUrl', ''), 400) &&
+             optHttpUrlOk(data.get('youtubeUrl', ''), 400) &&
+             optHttpUrlOk(data.get('tiktokUrl', ''), 400) &&
+             optHttpUrlOk(data.get('messengerUrl', ''), 400) &&
+             optHttpUrlOk(data.get('mapsUrl', ''), 400) &&
+             optHexOk(data.get('primaryHex', '')) &&
+             optHexOk(data.get('secondaryHex', '')) &&
+             optHexOk(data.get('accentHex', '')) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -949,36 +977,36 @@ service cloud.firestore {
                'showPrice', 'showAvailability', 'showBatch', 'showMfgDate', 'showExpiryDate',
                'updatedAt'
              ]) &&
-             isOptionalString(data, 'businessPublicId', 64) &&
-             isOptionalString(data, 'businessName', 120) &&
-             isOptionalString(data, 'businessLogoDataUrl', 180000) &&
-             isOptionalHex(data, 'businessPrimaryHex') &&
-             isOptionalHex(data, 'businessAccentHex') &&
-             isOptionalString(data, 'businessPhone', 40) &&
-             isOptionalString(data, 'businessWhatsapp', 40) &&
-             isSafeOptionalHttpUrl(data, 'businessWebsite', 400) &&
-             isSafeOptionalHttpUrl(data, 'businessFacebookUrl', 400) &&
-             isOptionalBool(data, 'whatsappOrderEnabled') &&
-             isOptionalString(data, 'description', 600) &&
-             isOptionalString(data, 'imageDataUrl', 180000) &&
-             isOptionalString(data, 'sku', 64) &&
-             isOptionalString(data, 'barcode', 64) &&
-             isOptionalString(data, 'category', 80) &&
-             isOptionalString(data, 'brand', 80) &&
+             optStrOk(data.get('businessPublicId', ''), 64) &&
+             optStrOk(data.get('businessName', ''), 120) &&
+             optStrOk(data.get('businessLogoDataUrl', ''), 180000) &&
+             optHexOk(data.get('businessPrimaryHex', '')) &&
+             optHexOk(data.get('businessAccentHex', '')) &&
+             optStrOk(data.get('businessPhone', ''), 40) &&
+             optStrOk(data.get('businessWhatsapp', ''), 40) &&
+             optHttpUrlOk(data.get('businessWebsite', ''), 400) &&
+             optHttpUrlOk(data.get('businessFacebookUrl', ''), 400) &&
+             data.get('whatsappOrderEnabled', false) is bool &&
+             optStrOk(data.get('description', ''), 600) &&
+             optStrOk(data.get('imageDataUrl', ''), 180000) &&
+             optStrOk(data.get('sku', ''), 64) &&
+             optStrOk(data.get('barcode', ''), 64) &&
+             optStrOk(data.get('category', ''), 80) &&
+             optStrOk(data.get('brand', ''), 80) &&
              (!('variants' in data) || (data.variants is list && data.variants.size() <= 40)) &&
-             isOptionalString(data, 'unit', 32) &&
-             isOptionalString(data, 'currency', 8) &&
+             optStrOk(data.get('unit', ''), 32) &&
+             optStrOk(data.get('currency', ''), 8) &&
              (!('sellingPrice' in data) || (data.sellingPrice is number && data.sellingPrice >= 0)) &&
              (!('discountPercent' in data) || (data.discountPercent is number && data.discountPercent >= 0 && data.discountPercent <= 100)) &&
-             isOptionalBool(data, 'inStock') &&
-             isOptionalString(data, 'batchNumber', 64) &&
-             isOptionalString(data, 'mfgDate', 32) &&
-             isOptionalString(data, 'expiryDate', 32) &&
-             isOptionalBool(data, 'showPrice') &&
-             isOptionalBool(data, 'showAvailability') &&
-             isOptionalBool(data, 'showBatch') &&
-             isOptionalBool(data, 'showMfgDate') &&
-             isOptionalBool(data, 'showExpiryDate') &&
+             data.get('inStock', false) is bool &&
+             optStrOk(data.get('batchNumber', ''), 64) &&
+             optStrOk(data.get('mfgDate', ''), 32) &&
+             optStrOk(data.get('expiryDate', ''), 32) &&
+             data.get('showPrice', false) is bool &&
+             data.get('showAvailability', false) is bool &&
+             data.get('showBatch', false) is bool &&
+             data.get('showMfgDate', false) is bool &&
+             data.get('showExpiryDate', false) is bool &&
              isValidTimestamp(data.updatedAt);
     }
     // =====================================================
@@ -1178,56 +1206,8 @@ service cloud.firestore {
 
       allow update: if isSignedIn() &&
                        isValidId(businessId) &&
-                       incoming().ownerId == existing().ownerId &&
-                       incoming().createdAt == existing().createdAt &&
-                       (
-                         (
-                           isActiveAccount() &&
-                           existing().status == 'ACTIVE' &&
-                           existing().ownerId == request.auth.uid &&
-                           incoming().status == existing().status &&
-                           incoming().planId == existing().planId &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'name',
-                             'ownerName',
-                             'email',
-                             'phone',
-                             'address',
-                             'country',
-                             'city',
-                             'category',
-                             'website',
-                             'whatsapp',
-                             'facebookUrl',
-                             'instagramUrl',
-                             'youtubeUrl',
-                             'tiktokUrl',
-                             'mapsUrl',
-                             'tagline',
-                             'messengerUrl',
-                             'description',
-                             'taxId',
-                             'logoDataUrl',
-                             'currency',
-                             'language',
-                             'defaultLabelWidthMm',
-                             'defaultLabelHeightMm',
-                             'defaultTemplate',
-                             'showBusinessInfoOnLabels',
-                             'publicProfileEnabled',
-                             'publicBusinessId',
-                             'publicBaseDomain',
-                             'publicProductsEnabled',
-                             'publicPageConfig',
-                             'memberUids',
-                             'memberRoles',
-                             'auditLogViewerUids',
-                             'updatedAt'
-                           ])
-                         ) ||
-                         isPlatformAdmin()
-                       ) &&
-                       isValidBusiness(incoming());
+                       canUpdateBusiness(request.resource.data, resource.data) &&
+                       isValidBusiness(request.resource.data);
 
       allow delete: if isPlatformAdmin() && isValidId(businessId);
 
@@ -1827,6 +1807,104 @@ service cloud.firestore {
                        isPlatformAdmin() ||
                        hasAnyRole(existing().businessId, ['OWNER', 'MANAGER', 'INVENTORY_STAFF', 'STAFF'])
                      );
+    }
+
+    // =====================================================
+    // IN-APP RATE & REVIEW SYSTEM (ONE REVIEW PER USER)
+    // =====================================================
+
+    function isValidAppReviewCreate(d, reviewId) {
+      return d.keys().hasAll([
+               'userId',
+               'userName',
+               'rating',
+               'reviewText',
+               'appVersion',
+               'status',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             d.keys().hasOnly([
+               'userId',
+               'userName',
+               'rating',
+               'reviewText',
+               'businessId',
+               'businessName',
+               'appVersion',
+               'status',
+               'createdAt',
+               'updatedAt'
+             ]) &&
+             reviewId == request.auth.uid &&
+             d.userId == request.auth.uid &&
+             optStrOk(d.userName, 120) &&
+             d.rating is int &&
+             d.rating >= 1 &&
+             d.rating <= 5 &&
+             optStrOk(d.reviewText, 1000) &&
+             isOptionalString(d, 'businessId', 128) &&
+             isOptionalString(d, 'businessName', 120) &&
+             optStrOk(d.appVersion, 40) &&
+             d.status == 'PENDING' &&
+             isValidTimestamp(d.createdAt) &&
+             isValidTimestamp(d.updatedAt) &&
+             d.createdAt == d.updatedAt;
+    }
+
+    function isValidAppReviewUserUpdate(d, e, reviewId) {
+      return reviewId == request.auth.uid &&
+             e.userId == request.auth.uid &&
+             e.status != 'HIDDEN' &&
+             d.diff(e).affectedKeys().hasOnly([
+               'userName',
+               'rating',
+               'reviewText',
+               'businessId',
+               'businessName',
+               'appVersion',
+               'updatedAt'
+             ]) &&
+             optStrOk(d.userName, 120) &&
+             d.rating is int &&
+             d.rating >= 1 &&
+             d.rating <= 5 &&
+             optStrOk(d.reviewText, 1000) &&
+             isOptionalString(d, 'businessId', 128) &&
+             isOptionalString(d, 'businessName', 120) &&
+             optStrOk(d.appVersion, 40) &&
+             isValidTimestamp(d.updatedAt) &&
+             d.updatedAt >= e.updatedAt;
+    }
+
+    function isValidAppReviewModeration(d, e) {
+      return d.diff(e).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+             d.status in ['PENDING', 'APPROVED', 'HIDDEN'] &&
+             isValidTimestamp(d.updatedAt);
+    }
+
+    match /appReviews/{reviewId} {
+      allow get: if isSignedIn() && (isPlatformAdmin() || reviewId == request.auth.uid);
+      allow list: if isPlatformAdmin();
+      allow create: if isSignedIn() &&
+                       isActiveAccount() &&
+                       isValidAppReviewCreate(incoming(), reviewId);
+      allow update: if isSignedIn() && (
+                       (isPlatformAdmin() && isValidAppReviewModeration(incoming(), existing())) ||
+                       (isActiveAccount() && isValidAppReviewUserUpdate(incoming(), existing(), reviewId))
+                     );
+      allow delete: if isSignedIn() && (
+                       isPlatformAdmin() ||
+                       (isActiveAccount() &&
+                        reviewId == request.auth.uid &&
+                        existing().userId == request.auth.uid &&
+                        existing().status != 'HIDDEN')
+                     );
+    }
+
+    match /appReviewStats/{docId} {
+      allow get: if isPlatformAdmin() && docId == 'summary';
+      allow list, create, update, delete: if false;
     }
 
   } // End of match /databases/{database}/documents

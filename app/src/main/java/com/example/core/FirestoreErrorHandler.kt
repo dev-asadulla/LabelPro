@@ -68,8 +68,16 @@ fun Throwable.userFriendlyMessage(
         .filterIsInstance<FirebaseFirestoreException>()
         .firstOrNull()
     return when {
-        firestoreErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED ->
-            permissionDeniedMessage
+        firestoreErr?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED -> {
+            val detail = firestoreErr.message.orEmpty()
+            if (detail.contains("maximum of 1000 expressions", ignoreCase = true) ||
+                detail.contains("evaluation error", ignoreCase = true)
+            ) {
+                "Unable to validate this save request right now. Please try again or contact support."
+            } else {
+                permissionDeniedMessage
+            }
+        }
         firestoreErr?.code == FirebaseFirestoreException.Code.UNAVAILABLE ->
             "Network unavailable. Changes will sync when reconnected."
         else -> firestoreErr?.message?.takeIf { it.isNotBlank() } ?: message?.takeIf { it.isNotBlank() } ?: fallback

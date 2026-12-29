@@ -393,9 +393,9 @@ suspend fun deleteInvoiceTemplate(
         "showProductExpiryDefault" to cfg.showProductExpiryDefault
     )
 
-    private fun sanitizeHttpOrEmpty(raw: String): String {
+    private fun sanitizeHttpOrEmpty(raw: String, maxLen: Int = 400): String {
         val safe = QrPayloadEngine.normalizeSafeUrl(raw)
-        return if (safe.startsWith("https://") || safe.startsWith("http://")) safe.take(400) else ""
+        return if (safe.startsWith("https://") || safe.startsWith("http://")) safe.take(maxLen) else ""
     }
 
     private fun buildPublicBusinessProjection(business: Business, publicId: String): Map<String, Any> {
@@ -478,13 +478,13 @@ suspend fun deleteInvoiceTemplate(
                     "whatsapp" to updatedBiz.whatsapp.trim().take(40),
                     "email" to updatedBiz.email.trim().take(180),
                     "address" to updatedBiz.address.trim().take(300),
-                    "website" to sanitizeHttpOrEmpty(updatedBiz.website),
-                    "facebookUrl" to sanitizeHttpOrEmpty(updatedBiz.facebookUrl),
-                    "instagramUrl" to sanitizeHttpOrEmpty(updatedBiz.instagramUrl),
-                    "youtubeUrl" to sanitizeHttpOrEmpty(updatedBiz.youtubeUrl),
-                    "tiktokUrl" to sanitizeHttpOrEmpty(updatedBiz.tiktokUrl),
-                    "messengerUrl" to sanitizeHttpOrEmpty(updatedBiz.messengerUrl),
-                    "mapsUrl" to sanitizeHttpOrEmpty(updatedBiz.mapsUrl),
+                    "website" to sanitizeHttpOrEmpty(updatedBiz.website, maxLen = 240),
+                    "facebookUrl" to sanitizeHttpOrEmpty(updatedBiz.facebookUrl, maxLen = 240),
+                    "instagramUrl" to sanitizeHttpOrEmpty(updatedBiz.instagramUrl, maxLen = 240),
+                    "youtubeUrl" to sanitizeHttpOrEmpty(updatedBiz.youtubeUrl, maxLen = 240),
+                    "tiktokUrl" to sanitizeHttpOrEmpty(updatedBiz.tiktokUrl, maxLen = 240),
+                    "messengerUrl" to sanitizeHttpOrEmpty(updatedBiz.messengerUrl, maxLen = 400),
+                    "mapsUrl" to sanitizeHttpOrEmpty(updatedBiz.mapsUrl, maxLen = 400),
                     "publicProfileEnabled" to updatedBiz.publicProfileEnabled,
                     "publicBusinessId" to newPublicId,
                     "publicBaseDomain" to safeDomain,

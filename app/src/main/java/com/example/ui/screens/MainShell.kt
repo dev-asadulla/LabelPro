@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.People
 import androidx.compose.material.icons.filled.PointOfSale
 import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.RateReview
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Style
@@ -62,6 +63,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.core.stringsFor
@@ -115,6 +117,16 @@ fun MainShell(
     val adminPlatformAdmins by viewModel.adminPlatformAdmins.collectAsStateWithLifecycle()
     val adminAuthStatus by viewModel.adminAuthStatus.collectAsStateWithLifecycle()
     val userNotifications by viewModel.userNotifications.collectAsStateWithLifecycle()
+    val myReview by viewModel.myReview.collectAsStateWithLifecycle()
+    val myReviewBusy by viewModel.myReviewBusy.collectAsStateWithLifecycle()
+    val myReviewError by viewModel.myReviewError.collectAsStateWithLifecycle()
+    val adminReviews by viewModel.adminReviews.collectAsStateWithLifecycle()
+    val adminReviewStats by viewModel.adminReviewStats.collectAsStateWithLifecycle()
+    val adminReviewsFilter by viewModel.adminReviewsFilter.collectAsStateWithLifecycle()
+    val adminReviewsLoading by viewModel.adminReviewsLoading.collectAsStateWithLifecycle()
+    val adminReviewsHasMore by viewModel.adminReviewsHasMore.collectAsStateWithLifecycle()
+    val adminReviewsError by viewModel.adminReviewsError.collectAsStateWithLifecycle()
+    val adminReviewActionBusy by viewModel.adminReviewActionBusy.collectAsStateWithLifecycle()
 
     val strings = stringsFor(language)
     val snackbarHostState = remember { SnackbarHostState() }
@@ -186,6 +198,7 @@ fun MainShell(
         add(Triple(AppDestination.TEAM, strings.navTeam, Icons.Default.Group))
         add(Triple(AppDestination.SUBSCRIPTION, strings.navSubscription, Icons.Default.CreditCard))
         add(Triple(AppDestination.SETTINGS, strings.navSettings, Icons.Default.Settings))
+        add(Triple(AppDestination.RATE_REVIEW, strings.navRateReview, Icons.Default.RateReview))
         if (isPlatformAdmin) add(Triple(AppDestination.SUPER_ADMIN, strings.navSuperAdmin, Icons.Default.Shield))
     }
 
@@ -442,6 +455,15 @@ fun MainShell(
                             onSyncAllProducts = viewModel::syncAllPublicProducts,
                             onMessage = viewModel::emitMessage
                         )
+                        AppDestination.RATE_REVIEW -> RateReviewScreen(
+                            strings = strings,
+                            existingReview = myReview,
+                            isBusy = myReviewBusy,
+                            errorMessage = myReviewError,
+                            onClearError = viewModel::clearMyReviewError,
+                            onSubmitOrUpdate = viewModel::submitOrUpdateReview,
+                            onDelete = viewModel::deleteMyReview
+                        )
                         AppDestination.SUPER_ADMIN -> SuperAdminScreen(
                             currentUserUid = viewModel.currentUserId,
                             authStatus = adminAuthStatus,
@@ -452,6 +474,13 @@ fun MainShell(
                             plans = plans,
                             auditLogs = adminLogs,
                             adminSecurityLogs = adminSecurityLogs,
+                            adminReviews = adminReviews,
+                            adminReviewStats = adminReviewStats,
+                            adminReviewsFilter = adminReviewsFilter,
+                            adminReviewsLoading = adminReviewsLoading,
+                            adminReviewsHasMore = adminReviewsHasMore,
+                            adminReviewsError = adminReviewsError,
+                            adminReviewActionBusy = adminReviewActionBusy,
                             onSetBusinessStatus = viewModel::adminSetBusinessStatus,
                             onAssignPlan = viewModel::adminAssignPlan,
                             onSavePlan = viewModel::adminSavePlan,
@@ -459,7 +488,12 @@ fun MainShell(
                             onRefreshClaims = { viewModel.refreshAdminClaims(forceRefresh = true, showToast = true) },
                             onRefreshOverview = { viewModel.refreshAdminOverview() },
                             onGrantAdmin = viewModel::adminGrantSuperAdmin,
-                            onRevokeAdmin = viewModel::adminRevokeSuperAdmin
+                            onRevokeAdmin = viewModel::adminRevokeSuperAdmin,
+                            onFilterReviews = viewModel::setAdminReviewsFilter,
+                            onRefreshReviews = { viewModel.refreshAdminReviews(reset = true) },
+                            onLoadMoreReviews = { viewModel.refreshAdminReviews(reset = false) },
+                            onModerateReview = viewModel::adminModerateReview,
+                            onDeleteReview = viewModel::adminDeleteReview
                         )
                     }
                     }
@@ -516,6 +550,9 @@ fun MainShell(
                 MoreRow(strings.navSettings, Icons.Default.Settings) {
                     showMoreSheet = false; viewModel.navigateTo(AppDestination.SETTINGS)
                 }
+                MoreRow(strings.navRateReview, Icons.Default.RateReview, testTag = "more_menu_rate_review") {
+                    showMoreSheet = false; viewModel.navigateTo(AppDestination.RATE_REVIEW)
+                }
                 if (isPlatformAdmin) {
                     HorizontalDivider(modifier = Modifier.padding(vertical = 6.dp))
                     MoreRow(strings.navSuperAdmin, Icons.Default.Shield) {
@@ -528,10 +565,11 @@ fun MainShell(
 }
 
 @Composable
-private fun MoreRow(label: String, icon: ImageVector, onClick: () -> Unit) {
+private fun MoreRow(label: String, icon: ImageVector, testTag: String? = null, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .let { if (testTag != null) it.testTag(testTag) else it }
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp, horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically

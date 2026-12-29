@@ -15,7 +15,9 @@ import com.example.data.model.InvoiceLineItem
 import com.example.data.model.InvoicePaymentStatus
 import com.example.data.model.InvoiceStatus
 import com.example.data.model.LabelTemplate
+import com.example.data.model.BusinessMember
 import com.example.data.model.Product
+import com.example.ui.state.resolveBusinessRole
 import com.google.firebase.Timestamp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -337,5 +339,52 @@ class BusinessUpgradeTest {
         val wa = QrPayloadEngine.buildPayload(QrCodeCategory.WHATSAPP, biz, whatsAppMessage = "Hello Shop")
         assertTrue(wa.startsWith("https://wa.me/8801711223344"))
         assertTrue(wa.contains("Hello"))
+    }
+
+    @Test
+    fun resolveBusinessRole_handlesRestartOwnerAndWorkspaceSwitching() {
+        val ownerBiz = Business(id = "biz_a", ownerId = "uid_owner", memberUids = listOf("uid_owner"))
+        val managerBiz = Business(
+            id = "biz_b",
+            ownerId = "uid_other",
+            memberUids = listOf("uid_other", "uid_owner"),
+            memberRoles = mapOf("uid_owner" to BusinessRole.VIEWER.name)
+        )
+        val staleMembersFromBizA = listOf(
+            BusinessMember(
+                businessId = "biz_a",
+                userId = "uid_owner",
+                role = BusinessRole.OWNER.name,
+                status = "ACTIVE"
+            )
+        )
+
+        // App restart before business loads -> least-privilege VIEWER
+        assertEquals(BusinessRole.VIEWER, resolveBusinessRole(null, emptyList(), "uid_owner"))
+
+        // App restart once owner business emits (even with empty members list) -> OWNER
+        assertEquals(BusinessRole.OWNER, resolveBusinessRole(ownerBiz, emptyList(), "uid_owner"))
+
+        // Switching to another workspace does not leak OWNER from stale members list
+        assertEquals(BusinessRole.VIEWER, resolveBusinessRole(managerBiz, staleMembersFromBizA, "uid_owner"))
+
+        // Member with no role map entry falls back only to ACTIVE member record in the SAME business
+        val bizNoMap = Business(id = "biz_c", ownerId = "uid_other", memberUids = listOf("uid_other", "uid_staff"))
+        assertEquals(
+            BusinessRole.VIEWER,
+            resolveBusinessRole(
+                bizNoMap,
+                listOf(BusinessMember(businessId = "biz_other", userId = "uid_staff", role = BusinessRole.MANAGER.name, status = "ACTIVE")),
+                "uid_staff"
+            )
+        )
+        assertEquals(
+            BusinessRole.MANAGER,
+            resolveBusinessRole(
+                bizNoMap,
+                listOf(BusinessMember(businessId = "biz_c", userId = "uid_staff", role = BusinessRole.MANAGER.name, status = "ACTIVE")),
+                "uid_staff"
+            )
+        )
     }
 }
